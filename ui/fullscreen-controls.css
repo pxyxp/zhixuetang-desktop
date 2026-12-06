@@ -1,0 +1,12 @@
+:host {
+  position: fixed;
+  z-index: 2147483647;
+  inset: auto 0 0;
+  display: block;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+:host([hidden]) { display: none; }
+:host([data-visible]) { visibility: visible; }
+:host([data-visible]) .screen-controls { pointer-events: auto; }

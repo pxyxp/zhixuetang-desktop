@@ -1,0 +1,17 @@
+.playback-view, :host {
+  --player-background: #1e1e1e;
+  --player-list: #3b3b3b;
+  --player-panel: #333333;
+  --player-selected: #2b2b2b;
+  --player-inset: #282828;
+  --player-edge: #000000;
+  --player-track: #444444;
+  --player-text: #f0f0f0;
+  --player-muted: #aeaeae;
+  --player-dim: #888888;
+  --player-subtle: #777777;
+  --player-thumb: #efefef;
+  --player-yellow: #fae100;
+  --player-blue: #2282f2;
+  --player-violet: #6346d3;
+}

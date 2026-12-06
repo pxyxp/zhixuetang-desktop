@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data: https://zhimg.com https://*.zhimg.com; media-src 'self'; object-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>知学堂桌面端</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="playback-theme.css">
+  <link rel="stylesheet" href="playback-controls.css">
+  <script src="player-controls.js" defer></script>
+  <script src="player-ui.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" data-icon="book"></div>
+        <div><strong>知学堂桌面端</strong><span>知学堂课程助手</span></div>
+      </div>
+      <nav id="navigation" aria-label="主导航"></nav>
+      <div class="sidebar-end">
+        <footer class="sidebar-footer">
+          <div class="account-profile" hidden>
+            <button type="button" id="study-identity" class="study-identity" data-action="account-menu" aria-expanded="false" aria-controls="account-menu"></button>
+            <section id="study-sidebar" aria-label="知乎学习统计"></section>
+            <div id="account-menu" class="account-popover" role="group" aria-label="账号操作" hidden>
+              <button type="button" data-action="switch-account"><span data-icon="sync"></span>切换账号</button>
+              <button type="button" data-action="sign-out"><span data-icon="logout"></span>退出登录</button>
+            </div>
+          </div>
+          <div class="local-caption" title="本地学习空间"><i aria-hidden="true"></i><span>本地学习空间</span></div>
+          <div class="sidebar-actions">
+            <button type="button" id="account-button" class="icon-button" data-action="account" aria-label="登录知乎" title="登录知乎"><span data-icon="user"></span><span class="account-action-label" aria-hidden="true" hidden>登录知乎</span></button>
+          </div>
+        </footer>
+      </div>
+    </aside>
+    <section class="workspace">
+      <main id="content" tabindex="-1"></main>
+    </section>
+  </div>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="editor-form">
+      <div class="dialog-head"><h2 id="editor-title"></h2><button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭"><span data-icon="close"></span></button></div>
+      <div id="editor-fields" class="editor-fields"></div>
+      <p id="form-error" role="alert" class="form-error"></p>
+      <div class="dialog-actions"><button type="button" class="button light" data-action="close-dialog">取消</button><button class="button primary" type="submit" id="editor-submit">保存</button></div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

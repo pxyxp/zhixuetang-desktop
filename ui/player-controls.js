@@ -2,13 +2,13 @@
 
 const defaultPlaybackRates = [0.8, 1, 1.3, 1.5, 2];
 
-function bindPointerGestures(target, accepts, doubleClick, drag) {
+function bindPointerGestures(target, accepts, doubleClick, drag, acceptsDrag = accepts) {
   let origin;
   let dragged = false;
   const down = event => {
     if (!event.isTrusted || event.button !== 0) return;
     dragged = false;
-    origin = accepts(event) ? { x: event.clientX, y: event.clientY } : null;
+    origin = acceptsDrag(event) ? { x: event.clientX, y: event.clientY } : null;
   };
   const move = event => {
     if (!origin || !(event.buttons & 1) ||
@@ -28,17 +28,17 @@ function bindPointerGestures(target, accepts, doubleClick, drag) {
   target.addEventListener('dblclick', handle, true);
   if (drag) {
     target.addEventListener('pointerdown', down, true);
-    document.addEventListener('pointermove', move, true);
-    document.addEventListener('pointerup', release, true);
-    document.addEventListener('pointercancel', release, true);
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
   }
   return () => {
     target.removeEventListener('click', handle, true);
     target.removeEventListener('dblclick', handle, true);
     target.removeEventListener('pointerdown', down, true);
-    document.removeEventListener('pointermove', move, true);
-    document.removeEventListener('pointerup', release, true);
-    document.removeEventListener('pointercancel', release, true);
+    window.removeEventListener('pointermove', move, true);
+    window.removeEventListener('pointerup', release, true);
+    window.removeEventListener('pointercancel', release, true);
   };
 }
 
@@ -64,11 +64,17 @@ function syncPlayerSelect(select, choices, value, placeholder = '') {
   const list = placeholder && !options.some(([key]) => key === selected) ? [['', placeholder], ...options] : options;
   const signature = JSON.stringify(list);
   if (select.dataset.options !== signature) {
-    select.replaceChildren(...list.map(([key, label]) => {
+    const children = list.map(([key, label]) => {
       const option = new Option(label, key);
       option.disabled = !key;
       return option;
-    }));
+    });
+    if (CSS.supports('appearance', 'base-select') && CSS.supports('selector(::picker(select))')) {
+      const button = document.createElement('button');
+      button.append(document.createElement('selectedcontent'));
+      children.unshift(button);
+    }
+    select.replaceChildren(...children);
     select.dataset.options = signature;
   }
   if (select.value !== selected) select.value = list.some(([key]) => key === selected) ? selected : '';

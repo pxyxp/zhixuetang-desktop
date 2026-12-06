@@ -29,7 +29,9 @@ function startRemote(course, lesson, { revealChapter = false, reconnects = 0, au
     chapterScroll: sameCourse ? previous.chapterScroll : 0,
     chapterQuery: sameCourse ? previous.chapterQuery : '',
     chapterSearchReturn: sameCourse ? previous.chapterSearchReturn : undefined,
-    pane: sameLesson ? previous.pane : 'directory',
+    pane: sameLesson && (live || previous.pane !== 'chat') ? previous.pane : 'directory',
+    paneBeforeChat: sameLesson ? previous.paneBeforeChat : 'directory',
+    chat: sameLesson ? previous.chat : null,
     noteDraft: sameLesson ? previous.readNoteDraft?.() : null,
     directoryHidden: sameCourse && previous.directoryHidden,
     windowedSize: fullscreen ? previous.windowedSize : null,
@@ -39,7 +41,8 @@ function startRemote(course, lesson, { revealChapter = false, reconnects = 0, au
   remoteMessage('open-player', {
     url: playbackUrl(lesson), live, replay: lesson.kind === 'live' && !live,
     position: resumePosition, autoplay,
-    ...playbackSettings(), fullscreen, markup: fullscreen ? fullscreenMarkup() : ''
+    ...playbackSettings(), fullscreen, fullscreenChat: data.fullscreenLiveChat === true,
+    markup: fullscreen ? fullscreenMarkup() : ''
   });
   if (remotePlayer.pane === 'materials') requestRemoteMaterials();
   requestAnimationFrame(reportRemoteBounds);
@@ -107,6 +110,7 @@ function playbackControlsMarkup({ live, hasNext = false, fullscreen = false, dir
           <select id="screen-quality" class="screen-quality" aria-label="清晰度" data-player-setting data-player-picker hidden></select>
         </div>
         <div class="screen-toolset screen-window-tools">
+          ${fullscreen && live ? playerControl('全屏显示聊天', 'fullscreen-chat', 'playerChat') : ''}
           ${fullscreen ? playerControl('退出全屏', 'fullscreen', 'playerContract') : playerControl('全屏', 'fullscreen', 'playerExpand', 'playerContract')}
           ${directory}
         </div>
@@ -117,7 +121,13 @@ function playbackControlsMarkup({ live, hasNext = false, fullscreen = false, dir
 
 function fullscreenMarkup() {
   const template = document.createElement('template');
-  template.innerHTML = playbackControlsMarkup({ live: remotePlayer.live, hasNext: Boolean(nextRemoteLesson()), fullscreen: true });
+  const width = data.fullscreenLiveChatWidth;
+  const chatWidth = Number.isInteger(width) && width >= 220 && width <= 640 ? ` style="--fullscreen-chat-width:${width}px"` : '';
+  template.innerHTML = playbackControlsMarkup({ live: remotePlayer.live, hasNext: Boolean(nextRemoteLesson()), fullscreen: true }) +
+    (remotePlayer.live ? `<section class="fullscreen-live-chat" aria-label="直播聊天"${chatWidth} hidden>
+      <div class="fullscreen-chat-resize" role="separator" tabindex="0" aria-orientation="vertical"
+           aria-label="调整聊天室宽度" title="拖动调整聊天室宽度"></div>
+      <strong>直播聊天</strong>${liveChatMessagesMarkup()}${liveChatComposerMarkup()}</section>` : '');
   applyIcons(template.content);
   return template.innerHTML;
 }
@@ -217,10 +227,12 @@ function bindChapterSearch(sidebar, state = {}) {
 function remotePage() {
   const { course, lesson, directoryHidden, live, pane } = remotePlayer;
   const ordered = course.lessons.length ? course.lessons : [lesson];
+  const chatIcon = live ? `<button type="button" class="screen-tool screen-chat-toggle" data-action="live-chat-pane"
+    aria-controls="screen-pane-chat" aria-expanded="${!directoryHidden && pane === 'chat'}" aria-label="直播聊天" title="直播聊天">${icon('playerChat')}</button>` : '';
   return `<div class="screen-view">
     ${playerHeader(course, lesson,
       playbackBackButton('返回课程'),
-      `<button class="screen-tool original" data-action="original-player" title="在客户端打开原课节页">${icon('external')}<span>原课节页</span></button>`)}
+      chatIcon + `<button class="screen-tool original" data-action="original-player" title="在客户端打开原课节页">${icon('external')}<span>原课节页</span></button>`)}
     <div class="screen-body">
       <section class="screen-stage" aria-label="课程播放器">
         <div id="remote-video" class="screen-video">
@@ -240,6 +252,11 @@ function remotePage() {
         <nav class="screen-pane-tabs" aria-label="播放侧栏">
           ${playerPanes.map(([id, label]) => `<button type="button" data-player-pane="${id}" aria-pressed="${id === pane}">${label}</button>`).join('')}
         </nav>
+        ${live ? `<section id="screen-pane-chat" class="screen-pane screen-chat-pane" aria-label="直播聊天"${pane === 'chat' ? '' : ' hidden'}>
+          <label class="screen-chat-toolbar"><input id="fullscreen-live-chat" type="checkbox"${data.fullscreenLiveChat === true ? ' checked' : ''}>全屏显示聊天</label>
+          ${liveChatMessagesMarkup()}
+          ${liveChatComposerMarkup()}
+        </section>` : ''}
         ${chapterSearch(remotePlayer.chapterQuery)}
         <div id="screen-pane-directory" class="screen-chapters" aria-label="${ordered.length} 节课"${pane === 'directory' ? '' : ' hidden'}>${playerChapters(course, ordered, lesson)}</div>
         <section id="screen-pane-details" class="screen-pane" aria-label="课程详情"${pane === 'details' ? '' : ' hidden'}></section>
@@ -489,6 +506,48 @@ function selectRemotePane(name) {
   }
   sidebar.querySelector('.screen-chapter-search').hidden = name !== 'directory';
   if (name === 'directory') restoreRemoteChapterScroll();
+  const chat = sidebar.querySelector('#screen-pane-chat');
+  if (chat) {
+    chat.hidden = name !== 'chat';
+    updateChatToggle();
+    if (!chat.hidden) {
+      const messages = chat.querySelector('.live-chat-messages');
+      messages.scrollTop = messages.scrollHeight;
+    }
+  }
+}
+
+function updateChatToggle() {
+  const expanded = remotePlayer.pane === 'chat' && !remotePlayer.directoryHidden;
+  document.querySelector('[data-action="live-chat-pane"]')?.setAttribute('aria-expanded', String(expanded));
+}
+
+function toggleRemoteChat() {
+  if (!remotePlayer?.live) return;
+  const directoryToggle = document.querySelector('[data-action="toggle-remote-list"]');
+  if (remotePlayer.directoryHidden) {
+    if (directoryToggle.disabled) return;
+    toggleRemoteList(directoryToggle);
+  } else if (remotePlayer.pane === 'chat') {
+    selectRemotePane(remotePlayer.paneBeforeChat);
+    return;
+  }
+  if (remotePlayer.pane !== 'chat') remotePlayer.paneBeforeChat = remotePlayer.pane;
+  selectRemotePane('chat');
+}
+
+function remoteLiveChat(message) {
+  if (!remotePlayer?.live || message.token !== remotePlayer.token) return;
+  remotePlayer.chat = message.chat;
+  remotePlayer.chatComposer?.update(remotePlayer.chat);
+}
+
+function setFullscreenLiveChat(enabled) {
+  data.fullscreenLiveChat = enabled;
+  persist();
+  const checkbox = document.querySelector('#fullscreen-live-chat');
+  if (checkbox) checkbox.checked = enabled;
+  remoteMessage('player-command', { command: 'fullscreen-chat', value: enabled ? 1 : 0 });
 }
 
 function setupRemote() {
@@ -497,6 +556,13 @@ function setupRemote() {
   bindPlaybackSettings(controls);
   const cleanupPickers = bindRemotePickerLayout(controls);
   const sidebar = document.querySelector('#remote-list');
+  const chatSetting = sidebar.querySelector('#fullscreen-live-chat');
+  if (chatSetting) {
+    chatSetting.addEventListener('change', () => setFullscreenLiveChat(chatSetting.checked));
+    remotePlayer.chatComposer = bindLiveChatComposer(chatSetting.closest('section'),
+      values => remoteMessage('player-chat-send', values), () => remoteMessage('player-chat-history'));
+    remotePlayer.chatComposer.update(remotePlayer.chat);
+  }
   bindChapterSearch(sidebar, remotePlayer);
   sidebar.querySelector('.screen-chapter-search').hidden = remotePlayer.pane !== 'directory';
   sidebar.addEventListener('click', event => {
@@ -532,7 +598,8 @@ function setupRemote() {
   document.addEventListener('pointerdown', pointer, { passive: true });
   const removeHeaderGestures = bindPlayerHeader();
   const removeVideoGestures = bindPointerGestures(region, event => event.target === region &&
-    (remotePlayer?.media?.canToggle ?? remotePlayer?.media?.controls), () => sendRemoteControl('toggle'), requestPlayerDrag);
+    (remotePlayer?.media?.canToggle ?? remotePlayer?.media?.controls), () => sendRemoteControl('toggle'), requestPlayerDrag,
+    event => event.target === region);
   const removeWheel = bindVideoWheel(region, event => event.target === region, adjustRemoteVolume);
   restoreRemoteChapterScroll();
   updateRemoteControls();
@@ -590,6 +657,7 @@ function toggleRemoteList(button) {
   rememberRemoteChapterScroll();
   setPlayerDirectory(button, panel);
   remotePlayer.directoryHidden = panel.hidden;
+  updateChatToggle();
   if (!panel.hidden) restoreRemoteChapterScroll();
   requestAnimationFrame(reportRemoteBounds);
 }
@@ -677,6 +745,7 @@ function fullscreenRemote(enabled) {
 
 function sendRemoteControl(command, value = 0) {
   if (!remotePlayer) return;
+  if (command === 'fullscreen-chat' && remotePlayer.live) return setFullscreenLiveChat(data.fullscreenLiveChat !== true);
   if (command === 'fullscreen') return fullscreenRemote(!remotePlayer.fullscreen);
   if (command === 'next') {
     const next = nextRemoteLesson();
@@ -721,6 +790,10 @@ function remoteInput(message) {
   if (!remotePlayer || message.token !== remotePlayer.token) return;
   if (message.action === 'volume-wheel') {
     adjustRemoteVolume(message.value);
+  } else if (message.action === 'fullscreen-chat-width' && remotePlayer.live) {
+    if (!Number.isInteger(message.value) || message.value < 220 || message.value > 640) return;
+    data.fullscreenLiveChatWidth = message.value;
+    persist();
   } else if (message.action === 'note-key' || message.action === 'note-question') {
     remotePlayer.markNote?.(message.action.slice(5), message.value, message.frame);
   } else if (message.action === 'escape') {
@@ -799,14 +872,19 @@ function updateRemoteControls() {
   const available = state === 'ready';
   const controls = available && media?.controls;
   const playable = available && (media?.canToggle ?? controls);
+  const start = remotePlayer.lesson.start;
   const messages = { loading: '正在打开课节…', 'replay-loading': '正在打开直播回放…',
+    'live-waiting': start > Date.now() ? `直播将于 ${lessonDateFmt.format(start)} 开播` : '正在等待直播信号…',
     'replay-unavailable': '暂未找到可打开的网页版回放',
     network: !navigator.onLine ? '网络连接中断，等待恢复…' : remotePlayer.reconnectTimer ? '网络连接中断，正在尝试恢复…' : '网络连接不稳定，请重试',
     unavailable: '暂时无法在独立播放器中显示', error: '当前课节的视频暂时无法播放', login: '需登录知乎后继续观看' };
   placeholder.hidden = available;
   document.querySelector('#remote-status').textContent = messages[state] || '';
-  document.querySelector('#remote-recovery').hidden = state === 'loading' || state === 'replay-loading';
-  document.querySelector('#remote-recovery [data-action="player-login"]').hidden = state !== 'login';
+  const recovery = document.querySelector('#remote-recovery');
+  recovery.hidden = !['network', 'error', 'unavailable', 'replay-unavailable', 'login'].includes(state);
+  recovery.querySelector('[data-screen-command="retry"]').hidden = live && state === 'login';
+  recovery.querySelector('[data-action="original-player"]').hidden = live;
+  recovery.querySelector('[data-action="player-login"]').hidden = state !== 'login';
   const seek = document.querySelector('#screen-seek');
   seek.disabled = !media?.canSeek;
   seek.max = media?.duration || 1;
@@ -818,7 +896,7 @@ function updateRemoteControls() {
   const speed = document.querySelector('#screen-speed');
   const rates = media?.rates ?? defaultPlaybackRates;
   speed.disabled = !controls || live || !rates.length;
-  syncPlayerSelect(speed, speedChoices(rates), media?.rate ?? settings.rate, '倍速');
+  syncPlayerSelect(speed, live ? [] : speedChoices(rates), media?.rate ?? settings.rate, '倍速');
   const quality = document.querySelector('#screen-quality');
   const qualityOptions = media?.qualityOptions || [];
   quality.hidden = !qualityOptions.length;

@@ -33,6 +33,7 @@ const icons = {
   playerExpand: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
   playerContract: '<path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/>',
   playerList: '<path d="M7.5 6h12m-12 6h12m-12 6h12"/><path fill="currentColor" stroke="none" d="M3 5h2v2H3zm0 6h2v2H3zm0 6h2v2H3z"/>',
+  playerChat: '<path d="M4 4h16v11H9l-5 4V4Z"/><path d="M8 8h8m-8 3h5"/>',
   playerRecording: '<rect x="2" y="4" width="20" height="16" rx="3" fill="currentColor" stroke="none"/><path data-media-mark stroke="none" d="M10 8v8l6-4z"/>',
   playerLive: '<rect x="2" y="4" width="20" height="16" rx="3" fill="currentColor" stroke="none"/><path data-media-mark stroke="none" d="M6 9h7v6H6zm7 2 4-2.5v7L13 13z"/>'
 };
@@ -251,7 +252,7 @@ function lessonRow(course, lesson, number, list = 'catalog') {
     ${list === 'catalog' && !course.demo && !course.synced ? `<span class="catalog-edit">${button('编辑', 'edit-lesson', {
       type: 'quiet', id: lesson.id, course: course.id
     })}</span>` : ''}
-    ${current.enabled ? `<button type="button" class="lesson-row-open" data-action="${upcoming ? 'upcoming-room' : 'watch'}" data-course="${escape(course.id)}" data-id="${id}"
+    ${current.enabled ? `<button type="button" class="lesson-row-open" data-action="watch" data-course="${escape(course.id)}" data-id="${id}"
         aria-label="${escape(label)}" aria-describedby="${titleId}" title="${escape(label)}"><span class="lesson-chevron" aria-hidden="true"></span></button>` :
       `<span class="lesson-unavailable">${escape(label)}</span>`}
   </div>`;
@@ -625,8 +626,7 @@ function calendarContents() {
     const current = status(lesson);
     const upcoming = current.code === 'upcoming';
     const label = upcoming ? (lesson.start > Date.now() ? '待直播' : '查看直播课节') : current.label;
-    const action = upcoming ? 'upcoming-room' : 'watch';
-    return `<li><button type="button" class="calendar-lesson" data-action="${action}" data-id="${escape(lesson.id)}"
+    return `<li><button type="button" class="calendar-lesson" data-action="watch" data-id="${escape(lesson.id)}"
       data-course="${escape(course.id)}"${current.enabled ? '' : ' disabled'}>
       <span class="calendar-lesson-time"><time>${clockFmt.format(lesson.start)}</time><small class="${current.code}">${label}</small></span>
       ${courseCover(course, courseTheme(course), true)}
@@ -1561,6 +1561,7 @@ document.addEventListener('click', event => {
   else if (action === 'exit-player') exitPlayback();
   else if (action === 'course-agreement') bridge?.postMessage({ type: 'course-agreement', url: trigger.dataset.url });
   else if (action === 'toggle-remote-list' && remotePlayer) toggleRemoteList(trigger);
+  else if (action === 'live-chat-pane') toggleRemoteChat();
   else if (action === 'original-player' && remotePlayer) {
     const current = remotePlayer;
     exitPlayback();
@@ -1568,10 +1569,6 @@ document.addEventListener('click', event => {
   }
   else if (action === 'refresh-catalog') { requestCatalog(course, true); refreshVisibleStatus(); }
   else if (action === 'watch') watch(course, lesson);
-  else if (action === 'upcoming-room' && lesson) {
-    if (status(lesson).code === 'upcoming' && lesson.url) openOfficial(playbackUrl(lesson), lesson.title, lesson);
-    else watch(course, lesson);
-  }
   else if (action === 'select-chapter') {
     trigger.closest('.screen-chapters').querySelector('[data-selected]')?.removeAttribute('data-selected');
     trigger.setAttribute('data-selected', '');
@@ -1637,14 +1634,20 @@ document.addEventListener('keydown', event => {
     setAccountMenu(false, true);
     return;
   }
-  if (!remotePlayer || editor.open || event.ctrlKey || event.altKey || event.metaKey) return;
-  if (event.key === 'Tab') {
-    remotePlayer.keyboardNavigation = true;
+  if (editor.open || event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) return;
+  if (event.key === 'Escape') {
+    if (event.repeat || (CSS.supports('selector(:open)') && event.target.closest('select:open'))) return;
+    if (remotePlayer?.fullscreen) {
+      event.preventDefault();
+      fullscreenRemote(false);
+    } else if (!document.fullscreenElement) {
+      bridge?.postMessage({ type: 'restore-maximized-window' });
+    }
     return;
   }
-  if (event.key === 'Escape' && remotePlayer.fullscreen) {
-    event.preventDefault();
-    fullscreenRemote(false);
+  if (!remotePlayer) return;
+  if (event.key === 'Tab') {
+    remotePlayer.keyboardNavigation = true;
     return;
   }
   if (!isPlaybackSettingShortcut(event) && (event.target.closest('input, select, textarea, [contenteditable="true"]') ||
@@ -1674,11 +1677,16 @@ bridge?.addEventListener('message', event => {
   if (message.type === 'player-directory-layout' && playbackWindowTitle) receiveDirectoryLayout(message);
   if (message.type === 'notice') toast(message.text);
   if (message.type === 'player-state') remoteState(message);
+  if (message.type === 'player-chat') remoteLiveChat(message);
+  if (message.type === 'player-chat-result' && remotePlayer?.token === message.token) remotePlayer.chatComposer?.receive(message.receipt);
   if (message.type === 'lesson-info') remoteLessonInfo(message);
   if (message.type === 'lesson-materials') remoteLessonMaterials(message);
   if (message.type === 'player-input') remoteInput(message);
   if (message.type === 'player-replay' && remotePlayer?.token === message.token) {
     remotePlayer.live = false;
+    if (remotePlayer.pane === 'chat') selectRemotePane('directory');
+    document.querySelector('[data-action="live-chat-pane"]')?.remove();
+    document.querySelector('#screen-pane-chat')?.remove();
     rememberReplay(remotePlayer.course, remotePlayer.lesson);
   }
   if (message.type === 'replay-found') {

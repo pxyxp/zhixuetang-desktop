@@ -22,6 +22,13 @@
     const speed = root.querySelector('#screen-speed');
     const quality = root.querySelector('#screen-quality');
     const signal = (action, value = 0) => window.chrome.webview.postMessage({ type: 'zhike-player-input', token: request.token, action, value });
+    const chat = root.querySelector('.fullscreen-live-chat');
+    if (chat) {
+      host.zhikeChatComposer = bindLiveChatComposer(chat,
+        values => window.chrome.webview.postMessage({ type: 'zhike-player-chat-send', token: request.token, ...values }),
+        () => window.chrome.webview.postMessage({ type: 'zhike-player-chat-history', token: request.token }));
+      host.zhikeChatResize = bindFullscreenChatResize(chat, width => signal('fullscreen-chat-width', width));
+    }
 
     const visibility = bindFullscreenControls(host, root.querySelector('.screen-controls'),
       () => !host.hidden, document.documentElement);
@@ -49,6 +56,23 @@
   const volume = root.querySelector('#screen-volume');
   const speed = root.querySelector('#screen-speed');
   const quality = root.querySelector('#screen-quality');
+  const chat = root.querySelector('.fullscreen-live-chat');
+  const chatButton = root.querySelector('[data-screen-command="fullscreen-chat"]');
+  if (chat) {
+    const enabled = request.live && request.fullscreenChat;
+    const opening = enabled && chat.hidden;
+    chat.hidden = !enabled;
+    chatButton.hidden = !request.live;
+    chatButton.setAttribute('aria-pressed', String(enabled));
+    const label = enabled ? '全屏隐藏聊天' : '全屏显示聊天';
+    chatButton.setAttribute('aria-label', label);
+    chatButton.title = label;
+    if (enabled) {
+      if (opening) host.zhikeChatResize();
+      host.zhikeChatComposer.update(media.chat);
+      host.zhikeChatComposer.receive(request.chatReceipt);
+    }
+  }
   const setRange = (range, value, max, disabled) => {
     range.disabled = disabled;
     range.max = max;
@@ -58,7 +82,7 @@
   setRange(seek, media.position, media.duration || 1, !media.canSeek);
   setRange(volume, media.volume, 1, !media.controls);
   speed.disabled = !media.controls || request.live || !media.rates.length;
-  syncPlayerSelect(speed, speedChoices(media.rates), media.rate, '倍速');
+  syncPlayerSelect(speed, request.live ? [] : speedChoices(media.rates), media.rate, '倍速');
   quality.hidden = !media.qualityOptions.length;
   syncPlayerSelect(quality, media.qualityOptions, media.selectedQuality, '清晰度');
   const setButton = (command, label, active, disabled) => {

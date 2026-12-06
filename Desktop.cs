@@ -14,7 +14,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle(Zhike.Desktop.AppName)]
 [assembly: AssemblyProduct(Zhike.Desktop.AppName)]
-[assembly: AssemblyFileVersion("0.6.27.0")]
+[assembly: AssemblyFileVersion("0.6.32.0")]
 
 namespace Zhike
 {
@@ -93,16 +93,34 @@ namespace Zhike
     internal class DesktopWindow : Form
     {
         private const int DwmTransitionsForcedDisabled = 3;
+        private const int DwmExtendedFrameBounds = 9;
         private const int DwmUseImmersiveDarkModeLegacy = 19;
         private const int DwmUseImmersiveDarkMode = 20;
         private const int DwmBorderColor = 34;
         private const int DwmCaptionColor = 35;
         private const int DwmTextColor = 36;
         private const int NonClientLeftButtonDown = 0x00A1;
+        private const int Moving = 0x0216;
+        private const int EnterSizeMove = 0x0231;
+        private const int ExitSizeMove = 0x0232;
+        private const int DpiChangedMessage = 0x02E0;
         private const int HitCaption = 2;
+        private const int EdgeSnapDistance = 14;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowRect
+        {
+            public int Left, Top, Right, Bottom;
+        }
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out WindowRect value, int size);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out WindowRect bounds);
 
         [DllImport("user32.dll")]
         private static extern bool ReleaseCapture();
@@ -113,6 +131,7 @@ namespace Zhike
         private Rectangle normalBounds;
         private FormWindowState normalState;
         private bool fullScreen;
+        private Padding? movingFrameInsets;
         protected bool IsFullScreen { get { return fullScreen; } }
 
         protected DesktopWindow()
@@ -120,6 +139,56 @@ namespace Zhike
             Font = new Font("Microsoft YaHei UI", 9F);
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == EnterSizeMove || message.Msg == ExitSizeMove || message.Msg == DpiChangedMessage)
+                movingFrameInsets = null;
+
+            if (message.Msg == Moving && message.LParam != IntPtr.Zero && !fullScreen && WindowState == FormWindowState.Normal)
+            {
+                SnapMovingWindow(message.LParam);
+                message.Result = new IntPtr(1);
+                return;
+            }
+
+            base.WndProc(ref message);
+        }
+
+        private void SnapMovingWindow(IntPtr rectangle)
+        {
+            if (!movingFrameInsets.HasValue) movingFrameInsets = ReadFrameInsets();
+            Padding frame = movingFrameInsets.Value;
+            var bounds = (WindowRect)Marshal.PtrToStructure(rectangle, typeof(WindowRect));
+            Rectangle workArea = Screen.FromPoint(Cursor.Position).WorkingArea;
+            int distance = (int)Math.Round(EdgeSnapDistance * DeviceDpi / 96.0);
+            int x = SnapOffset(workArea.Left - (bounds.Left + frame.Left),
+                workArea.Right - (bounds.Right - frame.Right), distance);
+            int y = SnapOffset(workArea.Top - (bounds.Top + frame.Top),
+                workArea.Bottom - (bounds.Bottom - frame.Bottom), distance);
+            if (x == 0 && y == 0) return;
+            bounds.Left += x;
+            bounds.Right += x;
+            bounds.Top += y;
+            bounds.Bottom += y;
+            Marshal.StructureToPtr(bounds, rectangle, false);
+        }
+
+        private Padding ReadFrameInsets()
+        {
+            WindowRect window, visible;
+            if (!GetWindowRect(Handle, out window) ||
+                DwmGetWindowAttribute(Handle, DwmExtendedFrameBounds, out visible, Marshal.SizeOf(typeof(WindowRect))) != 0)
+                return Padding.Empty;
+            return new Padding(visible.Left - window.Left, visible.Top - window.Top,
+                window.Right - visible.Right, window.Bottom - visible.Bottom);
+        }
+
+        private static int SnapOffset(int start, int end, int distance)
+        {
+            int closest = Math.Abs(start) <= Math.Abs(end) ? start : end;
+            return Math.Abs(closest) <= distance ? closest : 0;
         }
 
         protected void ChangeFullScreen(bool enabled)
@@ -254,6 +323,17 @@ namespace Zhike
             {
                 if (!IsDisposed && playbackWindow) DragWindowFromPointer();
             }));
+        }
+
+        internal void RestoreMaximizedWindow()
+        {
+            if (!IsDisposed && !IsFullScreen && WindowState == FormWindowState.Maximized)
+                WindowState = FormWindowState.Normal;
+        }
+
+        internal void RestoreWindowOnEscape(object sender, KeyEventArgs e)
+        {
+            if (e.KeyData == Keys.Escape && !IsDisposed) BeginInvoke(new Action(RestoreMaximizedWindow));
         }
 
         protected override CreateParams CreateParams
@@ -563,6 +643,11 @@ namespace Zhike
                 else if (command == "close") BeginInvoke(new Action(Close));
                 return;
             }
+            if (type == "restore-maximized-window")
+            {
+                RestoreMaximizedWindow();
+                return;
+            }
             if (type == "player-directory")
             {
                 double width, request;
@@ -612,7 +697,8 @@ namespace Zhike
                 else CloseStudyShelf(token, shelf);
                 return;
             }
-            if (type == "player-layout" || type == "player-settings-menu" || type == "player-command" || type == "player-close" || type == "player-material" || type == "player-materials")
+            if (type == "player-layout" || type == "player-settings-menu" || type == "player-command" || type == "player-close" ||
+                type == "player-material" || type == "player-materials" || type == "player-chat-send" || type == "player-chat-history")
             {
                 if (surface == null || surface.Token != token) return;
                 if (type == "player-layout") surface.UpdateLayout(message);
@@ -620,6 +706,8 @@ namespace Zhike
                 else if (type == "player-close") CloseSurface();
                 else if (type == "player-material") await surface.OpenMaterial(Desktop.Field(message, "file"));
                 else if (type == "player-materials") await surface.RefreshMaterials();
+                else if (type == "player-chat-send") await surface.SendLiveChat(Desktop.Field(message, "id"), Desktop.Field(message, "text"));
+                else if (type == "player-chat-history") await surface.LoadEarlierChat();
                 else
                 {
                     string command = Desktop.Field(message, "command");
@@ -629,6 +717,7 @@ namespace Zhike
                     {
                         await surface.SetFullscreen(value == 1, Desktop.Field(message, "markup"));
                     }
+                    else if (command == "fullscreen-chat") surface.SetFullscreenChat(value == 1);
                     else if (command == "focus") library.Focus();
                     else await surface.Command(command, value, Desktop.Field(message, "value"));
                 }
@@ -670,7 +759,8 @@ namespace Zhike
                     Controls.Add(surface);
                 }
                 bool autoplay = !message.ContainsKey("autoplay") || !Equals(message["autoplay"], false);
-                await surface.OpenLesson(uri, token, live, replay, resume, volume, rate, muted, quality, fullscreen, Desktop.Field(message, "markup"), autoplay);
+                bool fullscreenChat = message.ContainsKey("fullscreenChat") && Equals(message["fullscreenChat"], true);
+                await surface.OpenLesson(uri, token, live, replay, resume, volume, rate, muted, quality, fullscreen, Desktop.Field(message, "markup"), autoplay, fullscreenChat);
                 return;
             }
             if (type != "open") return;
@@ -801,6 +891,7 @@ namespace Zhike
             toolbar.Controls.Add(new Label { Text = title, ForeColor = Color.FromArgb(47, 68, 98), AutoSize = false,
                 AutoEllipsis = true, Width = 270, Height = 32, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(7, 0, 0, 0) });
             Controls.Add(browser);
+            browser.KeyDown += library.RestoreWindowOnEscape;
             Controls.Add(notice);
             Controls.Add(toolbar);
             timer.Tick += delegate { UpdateProgress(); };

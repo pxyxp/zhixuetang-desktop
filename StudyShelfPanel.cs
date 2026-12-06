@@ -33,6 +33,7 @@ namespace Zhike
             BackColor = Color.White;
             Visible = false;
             Controls.Add(browser);
+            browser.KeyDown += owner.RestoreWindowOnEscape;
         }
 
         internal async Task Initialize()

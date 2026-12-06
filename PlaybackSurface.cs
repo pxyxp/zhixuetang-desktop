@@ -25,6 +25,10 @@ namespace Zhike
         private string mediaScript;
         private string overlayCss;
         private string fullscreenMarkup;
+        private bool fullscreenChat;
+        private int chatRevision;
+        private string pendingChatId;
+        private object chatReceipt;
         private DateTime deadline;
         private DateTime resumeDeadline;
         private Rectangle frame;
@@ -70,7 +74,7 @@ namespace Zhike
         }
 
         internal Task OpenLesson(Uri page, string token, bool live, bool replay, double resumeAt,
-            double volume, double rate, bool muted, string preferredQuality, bool fullscreen, string markup, bool autoplay)
+            double volume, double rate, bool muted, string preferredQuality, bool fullscreen, string markup, bool autoplay, bool fullscreenChat)
         {
             poll.Stop();
             available = false;
@@ -80,6 +84,9 @@ namespace Zhike
             replayOpened = waitingReplayPopup = requestedMaterials = awaitingMaterial = false;
             materialRequest++;
             lastState = null;
+            chatRevision = 0;
+            pendingChatId = null;
+            chatReceipt = null;
             this.page = page;
             this.live = live;
             followReplay = (live || replay) && ZhihuSession.IsLiveRoom(page);
@@ -91,6 +98,7 @@ namespace Zhike
             this.autoplay = autoplay;
             Token = token;
             this.fullscreen = fullscreen;
+            this.fullscreenChat = fullscreenChat;
             fullscreenMarkup = fullscreen && markup != null && markup.Length <= 12000 ? markup : null;
             settingsMenu = Rectangle.Empty;
             ApplySettingsCutout();
@@ -125,11 +133,13 @@ namespace Zhike
                 var source = File.ReadAllText(Path.Combine(ui, "media.js"));
                 var overlay = File.ReadAllText(Path.Combine(ui, "fullscreen-overlay.js"));
                 var controls = File.ReadAllText(Path.Combine(ui, "player-controls.js"));
+                var chat = File.ReadAllText(Path.Combine(ui, "live-chat.js"));
                 var theme = File.ReadAllText(Path.Combine(ui, "playback-theme.css"));
-                mediaScript = "(function(request){" + controls + "\nconst playbackThemeCss=" + Desktop.Json.Serialize(theme) +
+                mediaScript = "(function(request){" + controls + "\n" + chat + "\nconst playbackThemeCss=" + Desktop.Json.Serialize(theme) +
                     ";\nconst updateFullscreenOverlay=(" + overlay + ");return (" + source + ")(request);})";
                 overlayCss = theme + "\n" + File.ReadAllText(Path.Combine(ui, "playback-controls.css")) + "\n" +
-                    File.ReadAllText(Path.Combine(ui, "fullscreen-controls.css"));
+                    File.ReadAllText(Path.Combine(ui, "fullscreen-controls.css")) + "\n" +
+                    File.ReadAllText(Path.Combine(ui, "live-chat.css"));
                 var environment = await session.Environment();
                 if (IsDisposed) return;
                 await webView.EnsureCoreWebView2Async(environment);
@@ -149,7 +159,7 @@ namespace Zhike
                 };
                 webView.KeyDown += delegate(object sender, KeyEventArgs e)
                 {
-                    if (e.KeyCode == Keys.Escape && !IsDisposed)
+                    if (e.KeyData == Keys.Escape && fullscreen && !IsDisposed)
                         BeginInvoke(new Action(delegate { owner.Send(new { type = "player-escape" }); }));
                 };
                 web.NavigationStarting += OnNavigation;
@@ -182,7 +192,7 @@ namespace Zhike
             }
         }
 
-        private void OnPlayerInput(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        private async void OnPlayerInput(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
             Uri source, current;
             if (IsDisposed || !available || !Desktop.IsOfficial(e.Source, out source) ||
@@ -190,7 +200,19 @@ namespace Zhike
             try
             {
                 var message = Desktop.Json.Deserialize<Dictionary<string, object>>(e.WebMessageAsJson);
-                if (message == null || Desktop.Field(message, "type") != "zhike-player-input" || Desktop.Field(message, "token") != Token) return;
+                if (message == null || Desktop.Field(message, "token") != Token) return;
+                string type = Desktop.Field(message, "type");
+                if (type == "zhike-player-chat-send" && fullscreen && fullscreenChat)
+                {
+                    await SendLiveChat(Desktop.Field(message, "id"), Desktop.Field(message, "text"));
+                    return;
+                }
+                if (type == "zhike-player-chat-history" && fullscreen && fullscreenChat)
+                {
+                    await LoadEarlierChat();
+                    return;
+                }
+                if (type != "zhike-player-input") return;
                 string action = Desktop.Field(message, "action");
                 if (action == "window-drag")
                 {
@@ -202,6 +224,14 @@ namespace Zhike
                     if (clientControls && Desktop.ReadNumber(message, "value", out steps) && Math.Abs(steps) <= 4)
                         owner.Send(new { type = "player-input", token = Token, action, value = steps });
                 }
+                else if (action == "fullscreen-chat-width")
+                {
+                    double width;
+                    if (fullscreen && fullscreenChat && live && !replayOpened &&
+                        Desktop.ReadNumber(message, "value", out width) && width >= 220 && width <= 640)
+                        owner.Send(new { type = "player-input", token = Token, action, value = (int)width });
+                }
+                else if (action == "restore-window") owner.RestoreMaximizedWindow();
                 else if (action == "note-key" || action == "note-question")
                 {
                     double value;
@@ -222,7 +252,7 @@ namespace Zhike
                     if (Desktop.ReadNumber(message, "value", out value))
                         owner.Send(new { type = "player-input", token = Token, action, value });
                 }
-                else if (action == "toggle" || action == "fullscreen" || action == "escape" ||
+                else if (action == "toggle" || action == "fullscreen" || action == "fullscreen-chat" || action == "escape" ||
                          action == "next" || action == "back" || action == "forward" || action == "mute")
                     owner.Send(new { type = "player-input", token = Token, action });
             }
@@ -250,6 +280,8 @@ namespace Zhike
             resumeDeadline = DateTime.MinValue;
             requestedPlay = false;
             navigationVersion++;
+            chatRevision = 0;
+            if (live && !replayOpened) owner.Send(new { type = "player-chat", token = Token, chat = (object)null });
             materialRequest++;
             awaitingMaterial = false;
             lessonInfoRead = false;
@@ -511,14 +543,16 @@ namespace Zhike
             owner.Send(new { type = "player-state", token = Token, state });
         }
 
-        private async Task<Dictionary<string, object>> Read(string command, double value, string quality = null)
+        private async Task<Dictionary<string, object>> Read(string command, double value, string quality = null, string chatText = null)
         {
             Uri uri;
             if (IsDisposed || awaitingNavigation || web == null || !Desktop.IsOfficial(web.Source, out uri)) return null;
+            if (command.StartsWith("chat-", StringComparison.Ordinal) && !ZhihuSession.IsLiveRoom(uri)) return null;
             int navigation = navigationVersion;
             string input = Desktop.Json.Serialize(new {
                 command, value, quality, preferredQuality, volume, rate, muted, autoplay, live = live && !replayOpened, token = Token,
-                waitForReplay = followReplay && ZhihuSession.IsLiveRoom(uri), fullscreen,
+                waitForReplay = followReplay && ZhihuSession.IsLiveRoom(uri), fullscreen, fullscreenChat,
+                chatText, chatReceipt, chatRevision,
                 fullscreenMarkup = fullscreen && !overlayMounted ? fullscreenMarkup : null,
                 fullscreenCss = fullscreen && !overlayMounted ? overlayCss : null
             });
@@ -531,6 +565,70 @@ namespace Zhike
             return media;
         }
 
+        internal async Task SendLiveChat(string id, string text)
+        {
+            Guid requestId;
+            if (!Guid.TryParse(id, out requestId)) return;
+            string token = Token;
+            if (pendingChatId != null)
+            {
+                PublishChatReceipt(id, "busy");
+                return;
+            }
+            if (!live || replayOpened || string.IsNullOrWhiteSpace(text) || text.Length > 200)
+            {
+                PublishChatReceipt(id, "unavailable");
+                return;
+            }
+
+            pendingChatId = id;
+            int navigation = navigationVersion;
+            string state = "unavailable";
+            try
+            {
+                var prepared = await Read("chat-prepare", 0, chatText: text);
+                if (prepared == null || Desktop.Field(prepared, "state") != "prepared") return;
+                await Task.Delay(75);
+                if (IsDisposed || navigation != navigationVersion || replayOpened) return;
+                var sent = await Read("chat-submit", 0, chatText: text);
+                if (sent == null || Desktop.Field(sent, "state") != "pending") return;
+                state = "unconfirmed";
+                for (int attempt = 0; attempt < 12 && !IsDisposed && navigation == navigationVersion && !replayOpened; attempt++)
+                {
+                    await Task.Delay(150);
+                    if (IsDisposed || navigation != navigationVersion || replayOpened) break;
+                    var result = await Read("chat-check", 0);
+                    if (result != null && Desktop.Field(result, "state") == "submitted")
+                    {
+                        state = "submitted";
+                        break;
+                    }
+                }
+            }
+            catch (Exception) { /* Leave the draft intact when the official room is unavailable. */ }
+            finally
+            {
+                if (!IsDisposed && token == Token && pendingChatId == id)
+                {
+                    pendingChatId = null;
+                    PublishChatReceipt(id, state);
+                }
+            }
+        }
+
+        internal async Task LoadEarlierChat()
+        {
+            if (!live || replayOpened) return;
+            try { await Read("chat-history", 0); }
+            catch (Exception) { /* The room can close while the request is being delivered. */ }
+        }
+
+        private void PublishChatReceipt(string id, string state)
+        {
+            chatReceipt = new { id, state };
+            owner.Send(new { type = "player-chat-result", token = Token, receipt = chatReceipt });
+        }
+
         internal async Task SetFullscreen(bool enabled, string markup)
         {
             fullscreen = enabled;
@@ -541,6 +639,8 @@ namespace Zhike
             try { await Read("state", 0); }
             catch (Exception) { /* The next sample will redraw the overlay if navigation interrupted it. */ }
         }
+
+        internal void SetFullscreenChat(bool enabled) { fullscreenChat = enabled; }
 
         private async Task<bool> FollowReplay()
         {
@@ -678,6 +778,19 @@ namespace Zhike
         {
             if (IsDisposed) return;
             string state = result != null ? Desktop.Field(result, "state") : null;
+            object chat;
+            if (live && !replayOpened && result != null && result.TryGetValue("chat", out chat))
+            {
+                result.Remove("chat");
+                var snapshot = chat as Dictionary<string, object>;
+                double revision;
+                int nextRevision = snapshot != null && Desktop.ReadNumber(snapshot, "revision", out revision) ? (int)revision : 0;
+                if (nextRevision != chatRevision)
+                {
+                    chatRevision = nextRevision;
+                    owner.Send(new { type = "player-chat", token = Token, chat });
+                }
+            }
             if (state == "switching") return;
             if (state == "ready")
             {
@@ -691,6 +804,16 @@ namespace Zhike
                 }
                 result["resumePending"] = ResumePending;
                 owner.Send(new { type = "player-state", token = Token, state, media = result });
+            }
+            else if (state == "live-waiting")
+            {
+                if (available)
+                {
+                    available = false;
+                    clientControls = false;
+                    SendToBack();
+                }
+                Publish(state);
             }
             else if (state == "error" || state == "network" || (!waitingReported && DateTime.UtcNow >= deadline))
             {

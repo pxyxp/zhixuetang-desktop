@@ -3,6 +3,14 @@
   if (location.protocol !== 'https:' ||
       !(location.hostname === 'zhihu.com' || location.hostname.endsWith('.zhihu.com'))) return null;
 
+  if (request.command === 'chat-history') {
+    if (request.live) loadEarlierLiveChat();
+    return null;
+  }
+  if (request.command?.startsWith('chat-')) return request.live ? writeOfficialChat(request.command, request.chatText) : null;
+  document.zhikeFullscreenActive = request.fullscreen;
+  const chat = request.live ? readLiveChat() : null;
+  const chatUpdate = chat?.revision === request.chatRevision ? undefined : chat;
   const now = performance.now();
   let changingQuality = document.zhikeQualityChange;
   if (changingQuality && now >= changingQuality.deadline) changingQuality = document.zhikeQualityChange = null;
@@ -27,10 +35,12 @@
       changingQuality.reloading = true;
       if (changesPlayback) updateQualityPlaybackIntent();
     }
-    return { state: !navigator.onLine ? 'network' : changingQuality ? 'switching' : 'waiting' };
+    return { state: !navigator.onLine ? 'network' : changingQuality ? 'switching' : request.live ? 'live-waiting' : 'waiting', chat: chatUpdate };
   }
   const hasSource = Boolean(video.currentSrc || video.src || video.srcObject || video.querySelector('source[src]'));
-  if (request.waitForReplay && !hasSource) return { state: navigator.onLine ? 'waiting' : 'network' };
+  if (!hasSource && (request.live || request.waitForReplay)) {
+    return { state: !navigator.onLine ? 'network' : request.live ? 'live-waiting' : 'waiting', chat: chatUpdate };
+  }
   if (request.autoplay === false && !document.zhikePlayRequested && !changesPlayback) {
     if (video.autoplay) video.autoplay = false;
     if (!video.paused) video.pause();
@@ -42,7 +52,8 @@
       node.removeAttribute('data-zhike-surface');
       node.removeAttribute('data-zhike-media');
     });
-    const surface = video.closest('[class*="VideoPlayer-content-"], [class*="LivePlayer-content"], [data-testid="video-player"]') || video;
+    const liveSurface = request.live && video.closest('[class*="index-module-playRoot_"]');
+    const surface = video.closest('[class*="VideoPlayer-content-"], [class*="LivePlayer-content"], [data-testid="video-player"]') || liveSurface || video;
     surface.dataset.zhikeSurface = '';
     video.dataset.zhikeMedia = '';
     video.dataset.zhikeNativeControls = video.controls ? 'on' : 'off';
@@ -78,19 +89,37 @@
   }
   document.documentElement.toggleAttribute('data-zhike-controls', useClientControls);
   document.documentElement.toggleAttribute('data-zhike-toggle', canToggle);
+  document.documentElement.toggleAttribute('data-zhike-live', request.live);
   if (!document.documentElement.hasAttribute('data-zhike-player-input') && window.chrome?.webview) {
     document.documentElement.dataset.zhikePlayerInput = '';
     const signal = (action, value) => window.chrome.webview.postMessage({ type: 'zhike-player-input', token: request.token, action, value });
     const isInteractive = node => node instanceof Element && node.closest('a, button, input, select, textarea, label, summary, [role="button"], [role="slider"], [contenteditable="true"]');
     const overVideo = event => !isInteractive(event.composedPath()[0]) &&
       event.target instanceof Element && Boolean(event.target.closest('[data-zhike-surface]'));
-    bindPointerGestures(document, event => overVideo(event) && document.documentElement.hasAttribute('data-zhike-toggle'),
-      () => signal('toggle'), () => signal('window-drag'));
+    const canToggleVideo = event => overVideo(event) && document.documentElement.hasAttribute('data-zhike-toggle');
+    const canDragVideo = event => {
+      if (canToggleVideo(event)) return true;
+      const node = event.composedPath()[0];
+      return document.documentElement.hasAttribute('data-zhike-live') && node instanceof Element &&
+        !isInteractive(node) && !node.closest('[data-zhike-fullscreen], [data-zhike-note-marker], [class*="Controls-root-"]');
+    };
+    bindPointerGestures(window, canToggleVideo, () => signal('toggle'), () => signal('window-drag'), canDragVideo);
+    window.addEventListener('dragstart', event => {
+      if (canDragVideo(event)) event.preventDefault();
+    }, true);
     bindVideoWheel(document, overVideo, steps => signal('volume-wheel', steps));
     document.addEventListener('keydown', event => {
-      if (!event.isTrusted || event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
-          (isInteractive(event.composedPath()[0]) && !isPlaybackSettingShortcut(event)) || document.fullscreenElement) return;
-      const action = event.key === ' ' ? 'toggle' : event.key === 'Enter' ? 'fullscreen' : event.key === 'Escape' ? 'escape' : '';
+      if (!event.isTrusted || event.repeat || event.altKey || event.ctrlKey || event.metaKey || document.fullscreenElement) return;
+      const node = event.composedPath()[0];
+      if (event.key === 'Escape') {
+        if (CSS.supports('selector(:open)') && node instanceof HTMLSelectElement && node.matches(':open')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        signal(document.zhikeFullscreenActive ? 'escape' : 'restore-window');
+        return;
+      }
+      if (isInteractive(node) && !isPlaybackSettingShortcut(event)) return;
+      const action = event.key === ' ' ? 'toggle' : event.key === 'Enter' ? 'fullscreen' : '';
       if (!action || (action === 'toggle' && !document.documentElement.hasAttribute('data-zhike-toggle'))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -182,7 +211,7 @@
         .options { position:absolute; right:36px; top:0; padding:4px; min-width:76px; border:1px solid var(--player-track); border-radius:4px; background:var(--player-background); box-shadow:0 4px 20px #0005; }
         .options button { display:block; width:100%; padding:6px 9px; border:0; border-radius:3px; background:transparent; text-align:left; white-space:nowrap; }
         .options button:hover,.options button:focus-visible { background:var(--player-panel); color:var(--player-yellow); }
-        button:focus-visible { outline: 1px solid var(--player-yellow); outline-offset: -1px; }
+        button:focus-visible { outline: 1px solid var(--player-dim); outline-offset: -1px; }
       `);
       root.adoptedStyleSheets = [sheet];
       root.innerHTML = `<button type="button" class="trigger" aria-label="标记学习笔记" aria-controls="zhike-marker-options" aria-expanded="false" title="标记学习笔记">
@@ -290,10 +319,11 @@
     (!navigator.onLine && (Boolean(video.error) || buffering || !hasSource));
   const media = {
     state: network ? 'network' : video.error ? 'error' : 'ready', controls: useClientControls, canSeek, canToggle,
+    chat: chatUpdate,
     playRequested: document.zhikePlayRequested === true,
     duration, position: Number.isFinite(video.currentTime) ? video.currentTime : 0,
     paused, ended, seeking: video.seeking, buffering,
     volume: video.volume, muted: video.muted, rate: video.playbackRate, rates, qualityOptions, selectedQuality
   };
-  return { ...media, overlayMounted: updateFullscreenOverlay(request, media) };
+  return { ...media, overlayMounted: updateFullscreenOverlay(request, { ...media, chat }) };
 }

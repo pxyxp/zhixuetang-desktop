@@ -392,7 +392,11 @@ h1 { font-size: 29px; letter-spacing: -.035em; font-weight: 750; line-height: 1.
 .screen-tool.original { border-color: transparent; background: transparent; color: var(--muted); }
 .screen-back svg, .screen-tool.original svg { width: 14px; height: 14px; }
 .screen-tool.original:hover, .screen-back:hover:not(:disabled) { background: var(--base); color: var(--ink); }
-.screen-view :is(button, select, input, textarea):focus-visible { outline: 2px solid var(--player-yellow); outline-offset: 0; }
+.screen-chat-toggle { display: grid; place-items: center; flex: 0 0 28px; height: 24px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); }
+.screen-chat-toggle svg { width: 15px; height: 15px; }
+.screen-chat-toggle:is(:hover, [aria-expanded="true"]) { background: var(--base); color: var(--ink); }
+.screen-view :is(button, select, input):focus-visible { outline: 1px solid var(--player-dim); outline-offset: -1px; }
+.screen-view textarea:focus { outline: none; border-color: var(--player-dim); }
 .screen-body { flex: 1; min-height: 0; display: flex; }
 .screen-body:has(.screen-directory[hidden]) { padding-right: var(--directory-reserve, 0px); }
 .screen-body:has(.screen-directory[hidden]) .screen-stage { flex: 0 0 var(--locked-stage-width, 100%); max-width: 100%; }
@@ -416,6 +420,8 @@ h1 { font-size: 29px; letter-spacing: -.035em; font-weight: 750; line-height: 1.
 .screen-chapter-search input::placeholder, .screen-chapter-search p { color: var(--muted); }
 .screen-chapter-search p { margin: 5px 0 1px; font-size: 11px; }
 .screen-pane { padding: 14px 12px 20px; }
+.screen-chat-pane { flex: 1; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; }
+.screen-chat-pane .live-chat-messages { flex: 1; }
 .screen-pane-message { color: var(--muted); font-size: 12px; line-height: 1.55; }
 .course-supplement.panel { margin-bottom: 20px; padding: 14px 16px; }
 .course-supplement > div { margin-top: 14px; }

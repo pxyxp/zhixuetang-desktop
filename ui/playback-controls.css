@@ -54,7 +54,7 @@
 .screen-controls .screen-tool [data-active-glyph],
 .screen-controls .screen-tool[data-on] [data-default-glyph] { display: none; }
 .screen-controls .screen-tool[data-on] [data-active-glyph] { display: inline; }
-.screen-controls :is(button, input):focus-visible { outline: 2px solid var(--player-yellow); outline-offset: 1px; }
+.screen-controls :is(button, input):focus-visible { outline: 1px solid var(--player-dim); outline-offset: -1px; }
 .screen-controls :is(button, input, select):disabled { opacity: .45; cursor: default; }
 
 .screen-time {
@@ -87,6 +87,8 @@
 
 @supports (appearance: base-select) and selector(::picker(select)) {
   .screen-controls [data-player-picker], .screen-controls [data-player-picker]::picker(select) { appearance: base-select; }
+  .screen-controls [data-player-picker] { align-items: center; }
+  .screen-controls [data-player-picker] > button { align-self: center; padding: 0; line-height: 1.3; }
   .screen-controls [data-player-picker]::picker(select) {
     position-area: block-start span-inline-start;
     position-try-fallbacks: none;
@@ -128,7 +130,7 @@
 }
 
 .screen-seek { flex: 1; }
-.screen-volume { width: clamp(32px, 5vw, 76px); }
+.screen-volume { flex: none; width: 62px; }
 .screen-controls input[type="range"]::-webkit-slider-runnable-track {
   height: 2px;
   background: linear-gradient(to right, var(--player-yellow) var(--filled, 0%), var(--player-track) var(--filled, 0%));

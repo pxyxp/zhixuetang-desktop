@@ -10,3 +10,35 @@
 :host([hidden]) { display: none; }
 :host([data-visible]) { visibility: visible; }
 :host([data-visible]) .screen-controls { pointer-events: auto; }
+.screen-controls [data-screen-command="fullscreen-chat"][hidden], .fullscreen-live-chat[hidden] { display: none; }
+.screen-controls [data-screen-command="fullscreen-chat"][aria-pressed="true"] { color: var(--player-yellow); }
+.fullscreen-live-chat {
+  position: fixed;
+  inset: clamp(14px, 3vh, 30px) clamp(14px, 3vw, 32px) auto auto;
+  --fullscreen-chat-min: min(220px, 70vw);
+  --fullscreen-chat-max: min(640px, 70vw);
+  width: clamp(var(--fullscreen-chat-min), var(--fullscreen-chat-width, min(31vw, 300px)), var(--fullscreen-chat-max));
+  max-height: 40vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  visibility: visible;
+  pointer-events: auto;
+  padding: 11px 13px;
+  border-radius: 6px;
+  background: rgb(20 20 20 / 60%);
+  color: var(--player-text);
+  font: 13px/1.55 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  text-shadow: 0 1px 2px #101010;
+}
+.fullscreen-live-chat strong { margin-bottom: 3px; }
+.fullscreen-live-chat :is(.live-chat-empty, .live-chat-status) { color: #dedede; }
+.fullscreen-live-chat .live-chat-compose textarea { background: rgb(28 28 28 / 55%); }
+.fullscreen-chat-resize {
+  position: absolute; inset: 0 auto 0 -5px; width: 12px; cursor: ew-resize; touch-action: none;
+}
+.fullscreen-chat-resize::after {
+  content: ""; position: absolute; inset: 10px auto 10px 4px; width: 2px; border-radius: 1px;
+}
+.fullscreen-chat-resize:is(:hover, :focus-visible, [data-resizing])::after { background: #c4c4c4; }
+.fullscreen-chat-resize:focus { outline: none; }

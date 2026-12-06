@@ -4,12 +4,34 @@
 
 ## 下载与安装
 
-在 GitHub 的 **Releases** 下载所需版本。
+前往 [GitHub Releases](https://github.com/pxyxp/zhixuetang-desktop/releases) 选择版本，或直接打开[最新版下载页](https://github.com/pxyxp/zhixuetang-desktop/releases/latest)。
 
 - **安装版 EXE** 会为当前 Windows 用户安装应用，并创建开始菜单入口。可以在 Windows 设置中卸载。卸载会保留本机学习记录和 WebView2 配置，便于重装或继续使用便携版。
 - **便携版 ZIP** 解压整个压缩包后，运行 `知学堂桌面端.exe`。请保留同目录下的 `ui` 和 DLL 文件。
 
 运行需要 .NET Framework 4.7.2 或更新版本，以及 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。此版本的程序和安装包未做 Authenticode 签名，Windows 可能显示 SmartScreen 提示。可用发布页附带的 `SHA256SUMS.txt` 核对下载。
+
+## 界面预览
+
+以下截图取自 Windows 客户端，使用演示课程和账号数据。
+
+### 学习首页
+
+点「继续观看」回到上次进度。课程日历支持按日期查看直播安排，「我的课程」按类型展示已同步课程。
+
+![学习首页展示续播入口、课程日历和我的课程](docs/images/learning-home.png)
+
+### 直播课表
+
+正在直播、即将开播和已结束的课节分组显示。可在右上角开启开播提醒。
+
+![直播课表展示开播提醒、直播时间与回放入口](docs/images/live-schedule.png)
+
+### 课节播放器
+
+在右侧搜索课节，双击课节标题切换播放。下方控制条可拖动进度、调节音量和倍速。
+
+![课节播放器展示播放画面、控制条和可搜索的课程目录](docs/images/course-player.png)
 
 ## 项目与数据说明
 

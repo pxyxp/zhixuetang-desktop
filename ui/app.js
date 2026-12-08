@@ -34,6 +34,7 @@ const icons = {
   playerContract: '<path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/>',
   playerList: '<path d="M7.5 6h12m-12 6h12m-12 6h12"/><path fill="currentColor" stroke="none" d="M3 5h2v2H3zm0 6h2v2H3zm0 6h2v2H3z"/>',
   playerChat: '<path d="M4 4h16v11H9l-5 4V4Z"/><path d="M8 8h8m-8 3h5"/>',
+  playerTransparency: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16m2-3 4-4m-4 0 4-4m-4 0 2-2"/>',
   playerRecording: '<rect x="2" y="4" width="20" height="16" rx="3" fill="currentColor" stroke="none"/><path data-media-mark stroke="none" d="M10 8v8l6-4z"/>',
   playerLive: '<rect x="2" y="4" width="20" height="16" rx="3" fill="currentColor" stroke="none"/><path data-media-mark stroke="none" d="M6 9h7v6H6zm7 2 4-2.5v7L13 13z"/>'
 };

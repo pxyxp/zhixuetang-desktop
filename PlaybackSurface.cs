@@ -224,12 +224,22 @@ namespace Zhike
                     if (clientControls && Desktop.ReadNumber(message, "value", out steps) && Math.Abs(steps) <= 4)
                         owner.Send(new { type = "player-input", token = Token, action, value = steps });
                 }
-                else if (action == "fullscreen-chat-width")
+                else if (action == "fullscreen-chat-transparency")
                 {
-                    double width;
+                    double value;
                     if (fullscreen && fullscreenChat && live && !replayOpened &&
-                        Desktop.ReadNumber(message, "value", out width) && width >= 220 && width <= 640)
-                        owner.Send(new { type = "player-input", token = Token, action, value = (int)width });
+                        Desktop.ReadNumber(message, "value", out value) && value >= 0 && value <= 100)
+                        owner.Send(new { type = "player-input", token = Token, action, value });
+                }
+                else if (action == "fullscreen-chat-layout")
+                {
+                    double x, y, width;
+                    if (!fullscreen || !fullscreenChat || !live || replayOpened ||
+                        !Desktop.ReadNumber(message, "x", out x) || x < 0 || x > 1 ||
+                        !Desktop.ReadNumber(message, "y", out y) || y < 0 || y > 1) return;
+                    int? savedWidth = Desktop.ReadNumber(message, "width", out width) && width >= 220 && width <= 640
+                        ? (int?)width : null;
+                    owner.Send(new { type = "player-input", token = Token, action, x, y, width = savedWidth });
                 }
                 else if (action == "restore-window") owner.RestoreMaximizedWindow();
                 else if (action == "note-key" || action == "note-question")

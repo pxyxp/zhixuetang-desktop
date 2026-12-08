@@ -21,17 +21,36 @@
     const volume = root.querySelector('#screen-volume');
     const speed = root.querySelector('#screen-speed');
     const quality = root.querySelector('#screen-quality');
+    const controls = root.querySelector('.screen-controls');
     const signal = (action, value = 0) => window.chrome.webview.postMessage({ type: 'zhike-player-input', token: request.token, action, value });
     const chat = root.querySelector('.fullscreen-live-chat');
     if (chat) {
       host.zhikeChatComposer = bindLiveChatComposer(chat,
         values => window.chrome.webview.postMessage({ type: 'zhike-player-chat-send', token: request.token, ...values }),
         () => window.chrome.webview.postMessage({ type: 'zhike-player-chat-history', token: request.token }));
-      host.zhikeChatResize = bindFullscreenChatResize(chat, width => signal('fullscreen-chat-width', width));
+      host.zhikeChatLayout = bindFullscreenChatLayout(chat, controls, layout => window.chrome.webview.postMessage({
+        type: 'zhike-player-input', token: request.token, action: 'fullscreen-chat-layout', ...layout
+      }));
+      const appearance = chat.querySelector('.fullscreen-chat-appearance');
+      const settings = chat.querySelector('.fullscreen-chat-settings');
+      const transparency = settings.querySelector('input');
+      const transparencyValue = settings.querySelector('output');
+      const previewTransparency = () => {
+        const percent = `${transparency.value}%`;
+        chat.style.setProperty('--fullscreen-chat-transparency', percent);
+        transparencyValue.value = percent;
+      };
+      appearance.addEventListener('click', () => {
+        settings.hidden = !settings.hidden;
+        appearance.setAttribute('aria-expanded', String(!settings.hidden));
+        if (!settings.hidden) transparency.focus({ preventScroll: true });
+      });
+      transparency.addEventListener('input', previewTransparency);
+      transparency.addEventListener('change', () => signal('fullscreen-chat-transparency', Number(transparency.value)));
+      previewTransparency();
     }
 
-    const visibility = bindFullscreenControls(host, root.querySelector('.screen-controls'),
-      () => !host.hidden, document.documentElement);
+    const visibility = bindFullscreenControls(host, controls, () => !host.hidden, document.documentElement);
     host.zhikeReset = visibility.reset;
     root.addEventListener('click', event => {
       const button = event.target.closest('[data-screen-command]');
@@ -68,7 +87,7 @@
     chatButton.setAttribute('aria-label', label);
     chatButton.title = label;
     if (enabled) {
-      if (opening) host.zhikeChatResize();
+      if (opening) host.zhikeChatLayout();
       host.zhikeChatComposer.update(media.chat);
       host.zhikeChatComposer.receive(request.chatReceipt);
     }

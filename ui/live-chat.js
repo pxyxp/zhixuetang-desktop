@@ -213,60 +213,103 @@ function bindLiveChatComposer(pane, send, earlier) {
   };
 }
 
-function bindFullscreenChatResize(pane, save) {
-  const handle = pane.querySelector('.fullscreen-chat-resize');
+function bindFullscreenChatLayout(pane, controls, save) {
+  const resizeHandle = pane.querySelector('.fullscreen-chat-resize');
+  const moveHandle = pane.querySelector('.fullscreen-chat-move');
+  const margin = 14;
+  let position = { x: Number(pane.dataset.positionX ?? 1), y: Number(pane.dataset.positionY ?? 0) };
   let drag;
-  const limits = () => {
-    const max = Math.min(640, Math.floor(innerWidth * .7));
-    return { min: Math.min(220, max), max };
-  };
-  const currentWidth = () => Math.round(pane.getBoundingClientRect().width);
-  const update = () => {
-    if (pane.hidden) return;
-    const { min, max } = limits();
-    handle.setAttribute('aria-valuemin', min);
-    handle.setAttribute('aria-valuemax', max);
-    handle.setAttribute('aria-valuenow', currentWidth());
-  };
-  const resize = width => {
-    const { min, max } = limits();
-    const value = Math.max(min, Math.min(max, Math.round(width)));
-    pane.style.setProperty('--fullscreen-chat-width', `${value}px`);
-    update();
-    return value;
-  };
+  const maxWidth = () => Math.min(640, Math.floor(innerWidth * .7));
+  const minWidth = () => Math.min(220, maxWidth());
+  const bounds = () => ({
+    x: Math.max(0, innerWidth - pane.offsetWidth - margin * 2),
+    y: Math.max(0, innerHeight - controls.offsetHeight - pane.offsetHeight - margin * 2)
+  });
+  const widthProperty = '--fullscreen-chat-width';
 
-  handle.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || event.button !== 0) return;
-    drag = { id: event.pointerId, x: event.clientX, width: currentWidth(), previous: pane.style.getPropertyValue('--fullscreen-chat-width') };
-    handle.setPointerCapture(event.pointerId);
-    handle.dataset.resizing = '';
-    event.preventDefault();
-  });
-  handle.addEventListener('pointermove', event => {
-    if (drag?.id === event.pointerId) resize(drag.width + drag.x - event.clientX);
-  });
-  handle.addEventListener('pointerup', event => {
-    if (drag?.id !== event.pointerId) return;
-    const width = resize(drag.width + drag.x - event.clientX);
-    if (width !== drag.width) save(width);
-    drag = null;
-    delete handle.dataset.resizing;
-  });
-  handle.addEventListener('lostpointercapture', event => {
-    if (drag?.id !== event.pointerId) return;
-    pane.style.setProperty('--fullscreen-chat-width', drag.previous);
-    drag = null;
-    delete handle.dataset.resizing;
+  function update() {
+    if (pane.hidden || !pane.offsetWidth) return;
+    const space = bounds();
+    pane.style.inset = `${margin + space.y * position.y}px auto auto ${margin + space.x * position.x}px`;
+    resizeHandle.setAttribute('aria-valuemin', minWidth());
+    resizeHandle.setAttribute('aria-valuemax', maxWidth());
+    resizeHandle.setAttribute('aria-valuenow', pane.offsetWidth);
+  }
+
+  function move(left, top) {
+    const space = bounds();
+    const fraction = (edge, travel, current) => travel ? Math.max(0, Math.min(1, (edge - margin) / travel)) : current;
+    position = { x: fraction(left, space.x, position.x), y: fraction(top, space.y, position.y) };
     update();
-  });
-  handle.addEventListener('keydown', event => {
+  }
+
+  function resize(width, box) {
+    const min = minWidth(), max = maxWidth();
+    const value = Math.max(min, Math.min(max, Math.round(width)));
+    pane.style.setProperty(widthProperty, `${value}px`);
+    move(box.right - value, box.top);
+  }
+
+  for (const handle of [moveHandle, resizeHandle]) {
+    const resizing = handle === resizeHandle;
+    const shift = event => {
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      if (resizing) resize(drag.box.width - dx, drag.box);
+      else move(drag.box.left + dx, drag.box.top + dy);
+    };
+    const cancel = () => {
+      position = drag.position;
+      pane.style.setProperty(widthProperty, drag.width);
+      update();
+    };
+    handle.addEventListener('pointerdown', event => {
+      if (drag || !event.isPrimary || event.button !== 0) return;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, box: pane.getBoundingClientRect(),
+        position, width: pane.style.getPropertyValue(widthProperty) };
+      handle.setPointerCapture(event.pointerId);
+      handle.dataset.dragging = '';
+      event.preventDefault();
+    });
+    handle.addEventListener('pointermove', event => {
+      if (drag?.id === event.pointerId) shift(event);
+    });
+    handle.addEventListener('pointerup', event => {
+      if (drag?.id !== event.pointerId) return;
+      shift(event);
+      const width = pane.offsetWidth;
+      if (resizing ? width !== Math.round(drag.box.width) : position.x !== drag.position.x || position.y !== drag.position.y)
+        save({ ...position, ...(resizing ? { width } : {}) });
+      else cancel();
+      drag = null;
+      delete handle.dataset.dragging;
+    });
+    handle.addEventListener('lostpointercapture', event => {
+      if (drag?.id !== event.pointerId) return;
+      cancel();
+      drag = null;
+      delete handle.dataset.dragging;
+    });
+  }
+
+  resizeHandle.addEventListener('keydown', event => {
     const direction = event.key === 'ArrowLeft' ? 1 : event.key === 'ArrowRight' ? -1 : 0;
     if (!direction) return;
     event.preventDefault();
-    save(resize(currentWidth() + direction * 20));
+    const box = pane.getBoundingClientRect();
+    resize(box.width + direction * 20, box);
+    save({ ...position, width: pane.offsetWidth });
+  });
+  moveHandle.addEventListener('keydown', event => {
+    const shifts = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] };
+    const shift = shifts[event.key];
+    if (!shift) return;
+    event.preventDefault();
+    const box = pane.getBoundingClientRect();
+    move(box.left + shift[0], box.top + shift[1]);
+    save(position);
   });
   window.addEventListener('resize', update);
+  new ResizeObserver(update).observe(pane);
   return update;
 }
 

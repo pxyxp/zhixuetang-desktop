@@ -119,15 +119,36 @@ function playbackControlsMarkup({ live, hasNext = false, fullscreen = false, dir
   </div>`;
 }
 
+function isFullscreenChatPosition({ x, y } = {}) {
+  return [x, y].every(value => Number.isFinite(value) && value >= 0 && value <= 1);
+}
+
 function fullscreenMarkup() {
   const template = document.createElement('template');
   const width = data.fullscreenLiveChatWidth;
   const chatWidth = Number.isInteger(width) && width >= 220 && width <= 640 ? ` style="--fullscreen-chat-width:${width}px"` : '';
+  const position = data.fullscreenLiveChatPosition;
+  const chatPosition = position && isFullscreenChatPosition(position)
+    ? ` data-position-x="${position.x}" data-position-y="${position.y}"` : '';
+  const savedTransparency = data.fullscreenLiveChatTransparency;
+  const transparency = Number.isInteger(savedTransparency) && savedTransparency >= 0 && savedTransparency <= 100
+    ? savedTransparency : 34;
   template.innerHTML = playbackControlsMarkup({ live: remotePlayer.live, hasNext: Boolean(nextRemoteLesson()), fullscreen: true }) +
-    (remotePlayer.live ? `<section class="fullscreen-live-chat" aria-label="直播聊天"${chatWidth} hidden>
+    (remotePlayer.live ? `<section class="fullscreen-live-chat" aria-label="直播聊天"${chatWidth}${chatPosition} hidden>
       <div class="fullscreen-chat-resize" role="separator" tabindex="0" aria-orientation="vertical"
            aria-label="调整聊天室宽度" title="拖动调整聊天室宽度"></div>
-      <strong>直播聊天</strong>${liveChatMessagesMarkup()}${liveChatComposerMarkup()}</section>` : '');
+      <div class="fullscreen-chat-toolbar">
+        <button type="button" class="fullscreen-chat-move" aria-label="移动聊天室位置"
+                title="拖动或使用方向键移动聊天室">${icon('playerChat')}<span>直播聊天</span><span class="fullscreen-chat-grip" aria-hidden="true"></span></button>
+        <button type="button" class="fullscreen-chat-appearance" aria-label="调整背景透明度" title="调整背景透明度"
+                aria-controls="fullscreen-chat-settings" aria-expanded="false">${icon('playerTransparency')}</button>
+      </div>
+      <div id="fullscreen-chat-settings" class="fullscreen-chat-settings" hidden>
+        <label for="fullscreen-chat-transparency">背景透明度</label>
+        <input id="fullscreen-chat-transparency" type="range" min="0" max="100" step="1" value="${transparency}">
+        <output for="fullscreen-chat-transparency">${transparency}%</output>
+      </div>
+      ${liveChatMessagesMarkup()}${liveChatComposerMarkup()}</section>` : '');
   applyIcons(template.content);
   return template.innerHTML;
 }
@@ -790,9 +811,15 @@ function remoteInput(message) {
   if (!remotePlayer || message.token !== remotePlayer.token) return;
   if (message.action === 'volume-wheel') {
     adjustRemoteVolume(message.value);
-  } else if (message.action === 'fullscreen-chat-width' && remotePlayer.live) {
-    if (!Number.isInteger(message.value) || message.value < 220 || message.value > 640) return;
-    data.fullscreenLiveChatWidth = message.value;
+  } else if (message.action === 'fullscreen-chat-transparency' && remotePlayer.live) {
+    if (!Number.isInteger(message.value) || message.value < 0 || message.value > 100) return;
+    data.fullscreenLiveChatTransparency = message.value;
+    persist();
+  } else if (message.action === 'fullscreen-chat-layout' && remotePlayer.live) {
+    if (!isFullscreenChatPosition(message)) return;
+    data.fullscreenLiveChatPosition = { x: message.x, y: message.y };
+    if (Number.isInteger(message.width) && message.width >= 220 && message.width <= 640)
+      data.fullscreenLiveChatWidth = message.width;
     persist();
   } else if (message.action === 'note-key' || message.action === 'note-question') {
     remotePlayer.markNote?.(message.action.slice(5), message.value, message.frame);

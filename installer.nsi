@@ -5,7 +5,7 @@ Unicode true
 
 !define APP_NAME "知学堂桌面端"
 !define APP_EXE "知学堂桌面端.exe"
-!define APP_VERSION "0.6.34"
+!define APP_VERSION "0.6.35"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZhixuetangDesktop"
 !ifndef PAYLOAD
   !define PAYLOAD "dist"

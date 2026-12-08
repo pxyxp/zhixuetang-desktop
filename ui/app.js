@@ -97,6 +97,8 @@ let calendarSyncTimer;
 const systemCoursesPerPage = 3;
 const learningCenter = 'https://www.zhihu.com/education/zhixuetang/learning-center';
 const pendingCatalogs = new Set();
+const pendingCalendarCatalogs = new Set();
+const calendarCatalogLimit = 3;
 const catalogRequests = new Map();
 const calendarCatalogRequests = new Map();
 const calendarCatalogFailures = new Set();
@@ -634,7 +636,7 @@ function calendarContents() {
       <span class="calendar-lesson-title"><strong>${escape(lesson.title)}</strong><small>${escape(course.title)}</small></span>
     </button></li>`;
   }).join('');
-  const notice = scheduleNotice();
+  const notice = scheduleNotice(dayLessons.length > 0);
   return `<div class="calendar-header">
     <h2 id="course-calendar-title">课程日历</h2>
     <div class="calendar-nav" aria-label="选择月份">
@@ -837,7 +839,7 @@ function liveScheduleMarkup() {
   const total = [...groups.values()].reduce((count, items) => count + items.length, 0);
   const upcoming = [...groups].filter(([, items]) => items.length).map(([label, items]) => `<section class="dated-list-group" aria-label="${label}">
     <h3>${label}</h3>${lessonList(items.sort((a, b) => a.lesson.start - b.lesson.start), 'schedule')}</section>`).join('');
-  const notice = scheduleNotice();
+  const notice = scheduleNotice(total > 0 || ended.length > 0);
   return `${notice}<section aria-labelledby="live-active-title">
       <div class="lesson-list-heading"><h2 id="live-active-title">正在直播与即将开播</h2>${total ? `<span>${total} 节</span>` : ''}</div>
       ${upcoming || (notice ? '' : empty('近期没有直播', '同步课程后可查看直播安排。'))}
@@ -1098,6 +1100,7 @@ function selectAccountLibrary(profile) {
     data.notes = { ...accountEntries(data.notes, false), ...current?.notes };
     delete libraries[next];
     pendingCatalogs.clear();
+    pendingCalendarCatalogs.clear();
     catalogRequests.clear();
     calendarCatalogRequests.clear();
     calendarCatalogFailures.clear();
@@ -1107,7 +1110,7 @@ function selectAccountLibrary(profile) {
 }
 
 function scheduleCourses() {
-  return account === 'signed-in' ? data.imported.filter(course => course.category !== 'column') : [];
+  return personalCourses().filter(course => course.synced && course.category !== 'column');
 }
 
 function schedulePriority(course, now) {
@@ -1136,12 +1139,15 @@ function scheduleRefreshDue(course, now, priority = schedulePriority(course, now
   return now - Math.max(course.catalogAt || 0, calendarCatalogRequests.get(course.id) || 0) >= refresh;
 }
 
-function scheduleNotice() {
+function scheduleNotice(hasSchedule) {
   const courses = scheduleCourses();
   const now = Date.now();
   const syncing = Boolean(bridge) && (account === 'checking' || accountBusy ||
-    courses.some(course => pendingCatalogs.has(course.id) || scheduleRefreshDue(course, now)));
-  if (syncing) return '<p class="schedule-notice" role="status">正在同步直播安排…</p>';
+    (account === 'signed-in' && courses.some(course => pendingCatalogs.has(course.id) || scheduleRefreshDue(course, now))));
+  if (syncing) {
+    const hasCache = hasSchedule || (courses.length > 0 && courses.every(course => course.catalogAt > 0));
+    return hasCache ? '' : '<p class="schedule-notice" role="status">正在同步直播安排…</p>';
+  }
   if (scheduleAccountFailed || (account === 'signed-in' && accountPartial)) return `<div class="schedule-notice" role="status">
     暂未同步完整的课程列表${button('重试', 'retry-schedule', { type: 'quiet' })}</div>`;
   if (courses.some(course => calendarCatalogFailures.has(course.id))) return `<div class="schedule-notice" role="status">
@@ -1150,20 +1156,25 @@ function scheduleNotice() {
 }
 
 function queueCalendarCatalog() {
-  if (!bridge || calendarSyncTimer || account !== 'signed-in' || accountBusy || !['home', 'live'].includes(page.view)) return;
+  if (!bridge || calendarSyncTimer || account !== 'signed-in' || accountBusy ||
+      pendingCalendarCatalogs.size >= calendarCatalogLimit || !['home', 'live'].includes(page.view)) return;
   calendarSyncTimer = setTimeout(() => {
     calendarSyncTimer = null;
-    if (account !== 'signed-in' || accountBusy || pendingCatalogs.size || !['home', 'live'].includes(page.view)) return;
+    if (account !== 'signed-in' || accountBusy || !['home', 'live'].includes(page.view)) return;
     const now = Date.now();
-    const course = scheduleCourses().map(course => ({ course, priority: schedulePriority(course, now) }))
+    const courses = scheduleCourses().filter(course => !pendingCatalogs.has(course.id))
+      .map(course => ({ course, priority: schedulePriority(course, now) }))
       .filter(({ course, priority }) => scheduleRefreshDue(course, now, priority))
-      .sort((a, b) => a.priority - b.priority)[0]?.course;
-    if (!course) return;
-    calendarCatalogRequests.set(course.id, now);
-    pendingCatalogs.add(course.id);
-    bridge.postMessage({ type: 'catalog', url: course.url, course: course.id, calendar: true });
-    refreshVisibleStatus();
-  }, 450);
+      .sort((a, b) => a.priority - b.priority)
+      .slice(0, calendarCatalogLimit - pendingCalendarCatalogs.size);
+    for (const { course } of courses) {
+      calendarCatalogRequests.set(course.id, now);
+      pendingCatalogs.add(course.id);
+      pendingCalendarCatalogs.add(course.id);
+      bridge.postMessage({ type: 'catalog', url: course.url, course: course.id, calendar: true });
+    }
+    if (courses.length) refreshVisibleStatus();
+  }, 0);
 }
 
 function requestCatalog(course, force) {
@@ -1719,6 +1730,7 @@ bridge?.addEventListener('message', event => {
   if (message.type === 'account-reset-failed') {
     accountBusy = accountChanging = false;
     pendingCatalogs.clear();
+    pendingCalendarCatalogs.clear();
     catalogRequests.clear();
     calendarCatalogRequests.clear();
     renderAccount();
@@ -1739,6 +1751,7 @@ bridge?.addEventListener('message', event => {
       data.accountLibraryKey ||= 'local:legacy';
       data.accountSessionCleared = true;
       pendingCatalogs.clear();
+      pendingCalendarCatalogs.clear();
       catalogRequests.clear();
       calendarCatalogRequests.clear();
       calendarCatalogFailures.clear();
@@ -1791,8 +1804,18 @@ bridge?.addEventListener('message', event => {
     queueCalendarCatalog();
     checkLiveReminders();
   }
+  if (message.type === 'catalog-preview') {
+    const course = getCourse(message.course);
+    if (course?.synced && pendingCalendarCatalogs.has(course.id) && message.rows?.length) {
+      syncLessons(course, message.rows, true);
+      persist();
+      refreshVisibleStatus();
+      checkLiveReminders();
+    }
+  }
   if (message.type === 'catalog') {
     pendingCatalogs.delete(message.course);
+    pendingCalendarCatalogs.delete(message.course);
     const course = getCourse(message.course);
     if (course?.synced) {
       const complete = !message.failed && !message.partial && (message.rows?.length || message.empty);

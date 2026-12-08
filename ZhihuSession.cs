@@ -19,8 +19,11 @@ namespace Zhike
         internal const string CenterPath = "/education/zhixuetang/learning-center";
         private static readonly string SignIn = "https://www.zhihu.com/signin?next=" + Uri.EscapeDataString(CenterPath + "?type=purchased");
         private static readonly string EducationSignIn = "https://www.zhihu.com/education/signin?merchantId=1&next=" + Uri.EscapeDataString(Center);
+        private const int CalendarParallelism = 3;
         private readonly LibraryWindow owner;
         private readonly SemaphoreSlim requests = new SemaphoreSlim(1);
+        private readonly SemaphoreSlim calendarRequests = new SemaphoreSlim(CalendarParallelism);
+        private readonly Stack<WebView2> idleCalendars = new Stack<WebView2>();
         private CancellationTokenSource requestCycle = new CancellationTokenSource();
         private WebView2 background;
         private Task<CoreWebView2Environment> environment;
@@ -53,19 +56,27 @@ namespace Zhike
             return Desktop.Json.DeserializeObject(await query);
         }
 
-        private async Task<CoreWebView2> Background()
+        private WebView2 CreateBackground()
         {
-            if (background == null)
-            {
-                background = new WebView2 { Size = new Size(1200, 740), Location = Point.Empty, TabStop = false };
-                owner.Controls.Add(background);
-                background.SendToBack();
-            }
-            if (background.CoreWebView2 != null) return background.CoreWebView2;
+            var view = new WebView2 { Size = new Size(1200, 740), Location = Point.Empty, TabStop = false };
+            owner.Controls.Add(view);
+            view.SendToBack();
+            return view;
+        }
+
+        private Task<CoreWebView2> Background()
+        {
+            if (background == null) background = CreateBackground();
+            return InitializeBackground(background);
+        }
+
+        private async Task<CoreWebView2> InitializeBackground(WebView2 view)
+        {
+            if (view.CoreWebView2 != null) return view.CoreWebView2;
             var profile = await Environment();
             if (owner.IsDisposed) throw new ObjectDisposedException("LibraryWindow");
-            await background.EnsureCoreWebView2Async(profile);
-            var web = background.CoreWebView2;
+            await view.EnsureCoreWebView2Async(profile);
+            var web = view.CoreWebView2;
             Desktop.RestrictSettings(web, false);
             web.NavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs e)
             {
@@ -87,7 +98,7 @@ namespace Zhike
         private static bool Flag(Dictionary<string, object> values, string name)
         {
             object value;
-            return values.TryGetValue(name, out value) && value is bool && (bool)value;
+            return values != null && values.TryGetValue(name, out value) && value is bool && (bool)value;
         }
 
         private static int ExperienceCount(Dictionary<string, object> snapshot, int section)
@@ -139,7 +150,7 @@ namespace Zhike
         }
 
         private static async Task Navigate(CoreWebView2 web, string url, int timeout = 17000,
-            CancellationToken token = default(CancellationToken))
+            CancellationToken token = default(CancellationToken), bool domReady = false)
         {
             token.ThrowIfCancellationRequested();
             var complete = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -154,8 +165,13 @@ namespace Zhike
                 if (e.IsSuccess) complete.TrySetResult(true);
                 else if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) complete.TrySetResult(false);
             };
+            EventHandler<CoreWebView2DOMContentLoadedEventArgs> loaded = delegate(object sender, CoreWebView2DOMContentLoadedEventArgs e)
+            {
+                if (navigationId == e.NavigationId) complete.TrySetResult(true);
+            };
             web.NavigationStarting += started;
             web.NavigationCompleted += callback;
+            if (domReady) web.DOMContentLoaded += loaded;
             try
             {
                 using (var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -167,7 +183,12 @@ namespace Zhike
                     if (result != complete.Task || !await complete.Task) throw new InvalidOperationException("知乎页面加载失败。");
                 }
             }
-            finally { web.NavigationStarting -= started; web.NavigationCompleted -= callback; }
+            finally
+            {
+                web.NavigationStarting -= started;
+                web.NavigationCompleted -= callback;
+                if (domReady) web.DOMContentLoaded -= loaded;
+            }
         }
 
         internal bool ShowLogin()
@@ -184,14 +205,26 @@ namespace Zhike
             requestCycle = new CancellationTokenSource();
             previous.Cancel();
             await requests.WaitAsync();
+            int parkedCalendars = 0;
             try
             {
+                while (parkedCalendars < CalendarParallelism)
+                {
+                    await calendarRequests.WaitAsync();
+                    parkedCalendars++;
+                }
+                while (idleCalendars.Count > 0) idleCalendars.Pop().Dispose();
                 var web = await Background();
                 web.Stop();
                 if (web.Source != "about:blank") await Navigate(web, "about:blank", 5000);
                 await web.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.Cookies | CoreWebView2BrowsingDataKinds.AllDomStorage);
             }
-            finally { requests.Release(); previous.Dispose(); }
+            finally
+            {
+                if (parkedCalendars > 0) calendarRequests.Release(parkedCalendars);
+                requests.Release();
+                previous.Dispose();
+            }
         }
 
         internal async Task Sync(bool announce)
@@ -203,7 +236,7 @@ namespace Zhike
             try
             {
                 var web = await Background();
-                await Navigate(web, Center, token: token);
+                await Navigate(web, Center, token: token, domReady: true);
                 var collected = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
                 string previousPage = null;
                 bool partial = false;
@@ -283,41 +316,53 @@ namespace Zhike
             finally { requests.Release(); }
         }
 
-        internal async Task Catalog(Uri url, string course, bool checkReplays)
+        internal async Task Catalog(Uri url, string course, bool calendar)
         {
             var token = requestCycle.Token;
-            try { await requests.WaitAsync(token); }
+            var gate = calendar ? calendarRequests : requests;
+            try { await gate.WaitAsync(token); }
             catch (OperationCanceledException) { return; }
             Dictionary<string, object> result = null;
             var detail = new Dictionary<string, object>();
             List<Dictionary<string, object>> lessons = null;
+            WebView2 calendarView = null;
             try
             {
-                var web = await Background();
+                token.ThrowIfCancellationRequested();
+                if (calendar) calendarView = idleCalendars.Count > 0 ? idleCalendars.Pop() : CreateBackground();
+                var web = calendar ? await InitializeBackground(calendarView) : await Background();
+                int retries = calendar ? 12 : 5;
+                int waitForCatalog = calendar ? 220 : 550;
                 for (int step = 0; step < 2; step++)
                 {
-                    await Navigate(web, url.AbsoluteUri, token: token);
-                    for (int retry = 0; retry < 5; retry++)
+                    await Navigate(web, url.AbsoluteUri, token: token, domReady: calendar);
+                    for (int retry = 0; retry < retries; retry++)
                     {
                         result = await ReadPage(web, "catalog", token: token) as Dictionary<string, object>;
                         ReadDetails(detail, result);
                         if (Rows(result, "lessons").Count > 0 || (result != null &&
                             (Flag(result, "empty") || !string.IsNullOrEmpty(Desktop.Field(result, "next"))))) break;
-                        await Task.Delay(550, token);
+                        await Task.Delay(waitForCatalog, token);
                     }
                     Uri next;
                     if (Rows(result, "lessons").Count > 0 || result == null ||
                         !Desktop.IsOfficial(Desktop.Field(result, "next"), out next) || url == next) break;
                     url = next;
                 }
+                if (calendar && Flag(result, "more"))
+                {
+                    var preview = Rows(result, "lessons");
+                    if (preview.Count > 0) owner.Send(new { type = "catalog-preview", course, rows = preview });
+                }
+                int waitForPage = calendar ? 210 : 420;
                 for (int attempt = 0; attempt < 12 && result != null && Flag(result, "more"); attempt++)
                 {
                     if (!Equals(await ReadPage(web, "next-catalog", token: token), true)) break;
                     int before = Rows(result, "lessons").Count;
                     bool advanced = false;
-                    for (int retry = 0; retry < 5; retry++)
+                    for (int retry = 0; retry < (calendar ? 10 : 5); retry++)
                     {
-                        await Task.Delay(420, token);
+                        await Task.Delay(waitForPage, token);
                         var candidate = await ReadPage(web, "catalog", token: token) as Dictionary<string, object>;
                         ReadDetails(detail, candidate);
                         if (candidate != null && Rows(candidate, "lessons").Count > before)
@@ -326,7 +371,7 @@ namespace Zhike
                             advanced = true;
                             break;
                         }
-                        if (retry == 1) await ReadPage(web, "next-catalog", token: token);
+                        if (retry == (calendar ? 3 : 1)) await ReadPage(web, "next-catalog", token: token);
                     }
                     if (!advanced) break;
                 }
@@ -336,8 +381,16 @@ namespace Zhike
             }
             catch (OperationCanceledException) { }
             catch (Exception) { owner.Send(new { type = "catalog", course = course, rows = Rows(result, "lessons"), detail, failed = true }); }
-            finally { requests.Release(); }
-            if (checkReplays && lessons != null) await CheckRecentReplays(course, lessons, token);
+            finally
+            {
+                if (calendarView != null && !calendarView.IsDisposed)
+                {
+                    if (token.IsCancellationRequested || calendarView.CoreWebView2 == null) calendarView.Dispose();
+                    else idleCalendars.Push(calendarView);
+                }
+                gate.Release();
+            }
+            if (!calendar && lessons != null) await CheckRecentReplays(course, lessons, token);
         }
 
         private async Task CheckRecentReplays(string course, List<Dictionary<string, object>> lessons, CancellationToken token)

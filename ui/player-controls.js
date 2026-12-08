@@ -104,10 +104,10 @@ function paintPlayerRange(range) {
   range.style.setProperty('--filled', `${Number(range.value) / (Number(range.max) || 1) * 100}%`);
 }
 
-function paintPlayerTime(time, elapsed, total = '', buffering = false) {
-  time.querySelector('[data-time-elapsed]').textContent = elapsed;
-  time.querySelector('[data-time-suffix]').textContent =
-    (total ? ' / ' + total : '') + (buffering ? ' · 缓冲中' : '');
+function paintPlayerTime(time, elapsed, total = '') {
+  const clock = total.length > 5 && elapsed.length === 5 ? '00:' + elapsed : elapsed;
+  time.querySelector('[data-time-elapsed]').textContent = clock.padStart(total.length, '0');
+  time.querySelector('[data-time-suffix]').textContent = total ? ' / ' + total : '';
 }
 
 function bindFullscreenControls(host, controls, active, cursorTarget = host) {

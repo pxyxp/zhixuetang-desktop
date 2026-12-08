@@ -123,6 +123,6 @@
     return parts.map(part => String(part).padStart(2, '0')).join(':');
   };
   paintPlayerTime(root.querySelector('#screen-time'), request.live ? '直播' : format(media.position),
-    request.live ? '' : format(media.duration), media.buffering);
+    request.live ? '' : format(media.duration));
   return true;
 }

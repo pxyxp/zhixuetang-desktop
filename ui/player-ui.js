@@ -919,7 +919,7 @@ function updateRemoteControls() {
   const cursor = remotePlayer.pendingSeek?.position ?? (media?.resumePending ? remotePlayer.resumePosition : media?.position ?? saved?.position);
   if (!remotePlayer.dragging) seek.value = cursor || 0;
   const time = document.querySelector('#screen-time');
-  paintPlayerTime(time, live ? '直播' : position(cursor), live ? '' : position(media?.duration ?? saved?.duration), media?.buffering);
+  paintPlayerTime(time, live ? '直播' : position(cursor), live ? '' : position(media?.duration ?? saved?.duration));
   const speed = document.querySelector('#screen-speed');
   const rates = media?.rates ?? defaultPlaybackRates;
   speed.disabled = !controls || live || !rates.length;

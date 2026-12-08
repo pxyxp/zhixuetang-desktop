@@ -14,7 +14,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle(Zhike.Desktop.AppName)]
 [assembly: AssemblyProduct(Zhike.Desktop.AppName)]
-[assembly: AssemblyFileVersion("0.6.34.0")]
+[assembly: AssemblyFileVersion("0.6.35.0")]
 
 namespace Zhike
 {
@@ -734,7 +734,7 @@ namespace Zhike
             {
                 string course = Desktop.Field(message, "course");
                 bool calendar = message.ContainsKey("calendar") && Equals(message["calendar"], true);
-                if (!changingAccount && !string.IsNullOrWhiteSpace(course)) await session.Catalog(uri, course, !calendar);
+                if (!changingAccount && !string.IsNullOrWhiteSpace(course)) await session.Catalog(uri, course, calendar);
                 return;
             }
             if (type == "open-player")

@@ -1,3 +1,33 @@
+.fullscreen-directory {
+  position: fixed;
+  z-index: 2;
+  inset: 0 0 0 auto;
+  box-sizing: border-box;
+  width: min(310px, 70vw);
+  display: flex;
+  flex-direction: column;
+  background: var(--player-list);
+  color: var(--player-text);
+  border-left: 1px solid var(--player-edge);
+  box-shadow: -6px 0 20px #0005;
+  font: 12px/1.45 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  visibility: visible;
+  pointer-events: auto;
+}
+.fullscreen-directory[hidden], .screen-chapter[hidden] { display: none; }
+.fullscreen-directory h2 { margin: 0; padding: 10px 12px; font: inherit; font-weight: 600; background: var(--player-background); }
+.fullscreen-directory .screen-chapters { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--player-dim) var(--player-list); }
+.fullscreen-directory .screen-chapter:focus-visible { outline: 1px solid var(--player-dim); outline-offset: -1px; }
+.screen-chapter { width: 100%; background: transparent; display: flex; gap: 7px; align-items: flex-start; color: var(--player-muted); border: 0; border-bottom: 1px solid var(--player-track); padding: 5px 9px; text-align: left; font: inherit; cursor: default; user-select: none; }
+.screen-chapter > span:first-child { flex: none; margin-top: 2px; color: var(--player-violet); }
+.screen-chapter > span:last-child { min-width: 0; }
+.screen-chapter svg { width: 14px; height: 14px; }
+.screen-chapter svg [data-media-mark] { fill: var(--player-text); }
+.screen-chapter strong { display: block; font-size: 12px; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }
+.screen-chapter small { display: block; font-size: 11px; color: var(--player-muted); margin-top: 2px; overflow-wrap: anywhere; }
+.screen-chapter[data-selected] { background: var(--player-selected); color: var(--player-text); }
+.screen-chapter[aria-current="true"] { background: var(--player-background); box-shadow: inset 2px 0 var(--player-blue); color: var(--player-blue); }
+
 .screen-controls {
   color-scheme: dark;
   box-sizing: border-box;

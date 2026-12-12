@@ -47,6 +47,7 @@ function bindVideoWheel(target, accepts, adjust) {
     if (!event.isTrusted || event.ctrlKey || event.altKey || event.metaKey ||
         !event.deltaY || !accepts(event)) return;
     event.preventDefault();
+    event.stopImmediatePropagation();
     const notch = event.deltaMode === 0 ? 100 : 3;
     adjust(-Math.sign(event.deltaY) * Math.min(4, Math.max(1, Math.round(Math.abs(event.deltaY) / notch))));
   };
@@ -54,8 +55,35 @@ function bindVideoWheel(target, accepts, adjust) {
   return () => target.removeEventListener('wheel', wheel, true);
 }
 
-function wheelVolume(value, steps) {
+function steppedVolume(value, steps) {
   return Math.max(0, Math.min(100, Math.round(value * 100) + steps * 5)) / 100;
+}
+
+function volumeKeyStep(key) {
+  return key === 'ArrowUp' ? 1 : key === 'ArrowDown' ? -1 : 0;
+}
+
+function showPlayerVolume(container, volume) {
+  let tip = container.querySelector(':scope > [data-zhike-volume]');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.dataset.zhikeVolume = '';
+    const root = tip.attachShadow({ mode: 'open' });
+    const stylesheet = new CSSStyleSheet();
+    stylesheet.replaceSync(`
+      :host { all: initial; position: absolute; inset: 14px auto auto 14px; z-index: 2147483647; pointer-events: none; }
+      :host([hidden]) { display: none; }
+      output { display: block; padding: 6px 10px; border-radius: 4px; background: rgb(20 20 20 / 82%);
+        color: #f0f0f0; font: 13px/1.4 "Segoe UI", "Microsoft YaHei UI", sans-serif; font-variant-numeric: tabular-nums; }
+    `);
+    root.adoptedStyleSheets = [stylesheet];
+    root.append(document.createElement('output'));
+    container.append(tip);
+  }
+  tip.shadowRoot.firstElementChild.textContent = `音量 ${Math.round(volume * 100)}%`;
+  tip.hidden = false;
+  clearTimeout(tip.hideTimer);
+  tip.hideTimer = setTimeout(() => { tip.hidden = true; }, 1500);
 }
 
 function syncPlayerSelect(select, choices, value, placeholder = '') {
@@ -110,7 +138,49 @@ function paintPlayerTime(time, elapsed, total = '') {
   time.querySelector('[data-time-suffix]').textContent = total ? ' / ' + total : '';
 }
 
-function bindFullscreenControls(host, controls, active, cursorTarget = host) {
+function bindWindowedCursor(surface, active, cursorTarget = surface) {
+  let timer;
+  const reset = () => {
+    clearTimeout(timer);
+    cursorTarget.removeAttribute('data-zhike-cursor-hidden');
+  };
+  const move = event => {
+    if (!active()) return;
+    reset();
+    if (!event.buttons) timer = setTimeout(() => {
+      if (active()) cursorTarget.setAttribute('data-zhike-cursor-hidden', '');
+    }, 2500);
+  };
+  const events = ['pointerenter', 'pointermove', 'pointerdown', 'pointerup'];
+  for (const event of events) surface.addEventListener(event, move, { passive: true });
+  surface.addEventListener('pointerleave', reset);
+  return { reset, dispose() {
+    reset();
+    for (const event of events) surface.removeEventListener(event, move);
+    surface.removeEventListener('pointerleave', reset);
+  } };
+}
+
+function bindFullscreenDirectory(pane, active) {
+  const close = () => { pane.hidden = true; };
+  const move = event => {
+    if (!active()) return;
+    if (pane.hidden) {
+      if (event.clientX < innerWidth - 10) return;
+      pane.hidden = false;
+      pane.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    } else if (event.clientX < pane.getBoundingClientRect().left) close();
+  };
+  document.addEventListener('pointermove', move, { passive: true });
+  document.documentElement.addEventListener('pointerleave', close);
+  return { reset: close, dispose() {
+    close();
+    document.removeEventListener('pointermove', move);
+    document.documentElement.removeEventListener('pointerleave', close);
+  } };
+}
+
+function bindFullscreenControls(host, controls, active, cursorTarget = host, directory = null) {
   let idleTimer;
   let pointer;
   const engaged = () => controls.querySelector('input[data-dragging]') ||
@@ -127,6 +197,7 @@ function bindFullscreenControls(host, controls, active, cursorTarget = host) {
     idleTimer = setTimeout(() => {
       if (!active() || engaged()) return;
       host.removeAttribute('data-visible');
+      if (directory && !directory.hidden) return;
       cursorTarget.setAttribute('data-zhike-cursor-hidden', '');
     }, 2500);
   };

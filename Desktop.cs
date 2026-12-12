@@ -14,7 +14,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle(Zhike.Desktop.AppName)]
 [assembly: AssemblyProduct(Zhike.Desktop.AppName)]
-[assembly: AssemblyFileVersion("0.6.35.0")]
+[assembly: AssemblyFileVersion("0.6.37.0")]
 
 namespace Zhike
 {

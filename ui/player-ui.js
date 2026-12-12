@@ -125,8 +125,9 @@ function isFullscreenChatPosition({ x, y } = {}) {
 
 function fullscreenMarkup() {
   const template = document.createElement('template');
-  const width = data.fullscreenLiveChatWidth;
-  const chatWidth = Number.isInteger(width) && width >= 220 && width <= 640 ? ` style="--fullscreen-chat-width:${width}px"` : '';
+  const dimension = (axis, value, minimum) => Number.isInteger(value) && value >= minimum && value <= 8192
+    ? `--fullscreen-chat-${axis}:${value}px;` : '';
+  const size = dimension('width', data.fullscreenLiveChatWidth, 220) + dimension('height', data.fullscreenLiveChatHeight, 160);
   const position = data.fullscreenLiveChatPosition;
   const chatPosition = position && isFullscreenChatPosition(position)
     ? ` data-position-x="${position.x}" data-position-y="${position.y}"` : '';
@@ -134,9 +135,13 @@ function fullscreenMarkup() {
   const transparency = Number.isInteger(savedTransparency) && savedTransparency >= 0 && savedTransparency <= 100
     ? savedTransparency : 34;
   template.innerHTML = playbackControlsMarkup({ live: remotePlayer.live, hasNext: Boolean(nextRemoteLesson()), fullscreen: true }) +
-    (remotePlayer.live ? `<section class="fullscreen-live-chat" aria-label="直播聊天"${chatWidth}${chatPosition} hidden>
-      <div class="fullscreen-chat-resize" role="separator" tabindex="0" aria-orientation="vertical"
+    (remotePlayer.live ? `<section class="fullscreen-live-chat" aria-label="直播聊天"${size ? ` style="${size}"` : ''}${chatPosition} hidden>
+      <div class="fullscreen-chat-resize" data-chat-resize="width" role="separator" tabindex="0" aria-orientation="vertical"
            aria-label="调整聊天室宽度" title="拖动调整聊天室宽度"></div>
+      <div class="fullscreen-chat-resize" data-chat-resize="height" role="separator" tabindex="0" aria-orientation="horizontal"
+           aria-label="调整聊天室高度" title="拖动调整聊天室高度"></div>
+      <div class="fullscreen-chat-resize" data-chat-resize="both" role="group" tabindex="0"
+           aria-label="调整聊天室大小" title="拖动同时调整聊天室宽度和高度"></div>
       <div class="fullscreen-chat-toolbar">
         <button type="button" class="fullscreen-chat-move" aria-label="移动聊天室位置"
                 title="拖动或使用方向键移动聊天室">${icon('playerChat')}<span>直播聊天</span><span class="fullscreen-chat-grip" aria-hidden="true"></span></button>
@@ -148,7 +153,8 @@ function fullscreenMarkup() {
         <input id="fullscreen-chat-transparency" type="range" min="0" max="100" step="1" value="${transparency}">
         <output for="fullscreen-chat-transparency">${transparency}%</output>
       </div>
-      ${liveChatMessagesMarkup()}${liveChatComposerMarkup()}</section>` : '');
+      ${liveChatMessagesMarkup()}${liveChatComposerMarkup()}</section>` : '') +
+    fullscreenDirectoryMarkup(remotePlayer.course, remotePlayer.lesson, remotePlayer.course.lessons, true);
   applyIcons(template.content);
   return template.innerHTML;
 }
@@ -195,16 +201,25 @@ function bindPlayerHeader() {
     () => playerWindowCommand('maximize'), requestPlayerDrag);
 }
 
-function playerChapters(course, items, lesson) {
-  return items.map(item => {
+function playerChapters(course, items, lesson, embedded = false) {
+  return items.map((item, index) => {
     const active = item.id === lesson.id;
     const current = status(item);
-    return `<button class="screen-chapter" data-action="select-chapter" data-course="${escape(course.id)}" data-id="${escape(item.id)}"
+    const target = embedded ? `data-chapter-index="${index}"` :
+      `data-action="select-chapter" data-course="${escape(course.id)}" data-id="${escape(item.id)}"`;
+    return `<button type="button" class="screen-chapter" ${target}
       ${active ? ' aria-current="true"' : ''}${current.enabled ? '' : ' disabled'}>
       ${icon(item.kind === 'live' ? 'playerLive' : 'playerRecording')}
       <span><strong>${escape(item.title)}</strong><small>${escape(remoteChapterCaption(item, current))}</small></span>
     </button>`;
   }).join('');
+}
+
+function fullscreenDirectoryMarkup(course, lesson, ordered, embedded = false) {
+  const items = ordered.length ? ordered : [lesson];
+  return `<aside class="fullscreen-directory" aria-label="课程目录" hidden>
+    <h2>课程目录</h2><div class="screen-chapters">${playerChapters(course, items, lesson, embedded)}</div>
+  </aside>`;
 }
 
 function chapterSearch(query = '') {
@@ -740,7 +755,7 @@ function receiveDirectoryLayout(layout) {
 window.addEventListener('resize', () => finishDirectoryLayout());
 
 function adjustRemoteVolume(steps) {
-  if (remotePlayer?.media?.controls) sendRemoteControl('volume', wheelVolume(playbackSettings().volume, steps));
+  sendRemoteControl('volume', steppedVolume(playbackSettings().volume, steps));
 }
 
 function fullscreenRemote(enabled) {
@@ -799,18 +814,26 @@ function sendRemoteControl(command, value = 0) {
   }
   if (command === 'speed' && remotePlayer.media?.controls && !remotePlayer.live &&
       (remotePlayer.media.rates ?? defaultPlaybackRates).includes(value)) savePlaybackSettings({ rate: value });
-  else if (command === 'volume' && remotePlayer.media?.controls && Number.isFinite(value) && value >= 0 && value <= 1)
+  else if (command === 'volume') {
+    if (!media?.canAdjustVolume || !Number.isFinite(value) || value < 0 || value > 1) return;
     savePlaybackSettings({ volume: value, muted: false });
-  else if (command === 'mute' && remotePlayer.media?.controls) savePlaybackSettings({ muted: !playbackSettings().muted });
-  else if (command === 'quality' && remotePlayer.media?.qualityOptions?.some(option => option.value === value))
+  } else if (command === 'mute') {
+    if (!media?.canAdjustVolume) return;
+    savePlaybackSettings({ muted: !playbackSettings().muted });
+  } else if (command === 'quality' && remotePlayer.media?.qualityOptions?.some(option => option.value === value))
     savePlaybackSettings({ quality: value });
   remoteMessage('player-command', { command, value });
 }
 
 function remoteInput(message) {
   if (!remotePlayer || message.token !== remotePlayer.token) return;
-  if (message.action === 'volume-wheel') {
+  if (message.action === 'volume-step') {
     adjustRemoteVolume(message.value);
+  } else if (message.action === 'fullscreen-chapter') {
+    const course = remotePlayer.course;
+    const lesson = course.lessons[message.value];
+    if (remotePlayer.fullscreen && Number.isInteger(message.value) && lesson && status(lesson).enabled)
+      watch(course, lesson, { revealChapter: true });
   } else if (message.action === 'fullscreen-chat-transparency' && remotePlayer.live) {
     if (!Number.isInteger(message.value) || message.value < 0 || message.value > 100) return;
     data.fullscreenLiveChatTransparency = message.value;
@@ -818,8 +841,10 @@ function remoteInput(message) {
   } else if (message.action === 'fullscreen-chat-layout' && remotePlayer.live) {
     if (!isFullscreenChatPosition(message)) return;
     data.fullscreenLiveChatPosition = { x: message.x, y: message.y };
-    if (Number.isInteger(message.width) && message.width >= 220 && message.width <= 640)
+    if (Number.isInteger(message.width) && message.width >= 220 && message.width <= 8192)
       data.fullscreenLiveChatWidth = message.width;
+    if (Number.isInteger(message.height) && message.height >= 160 && message.height <= 8192)
+      data.fullscreenLiveChatHeight = message.height;
     persist();
   } else if (message.action === 'note-key' || message.action === 'note-question') {
     remotePlayer.markNote?.(message.action.slice(5), message.value, message.frame);
@@ -898,6 +923,7 @@ function updateRemoteControls() {
   const settings = playbackSettings();
   const available = state === 'ready';
   const controls = available && media?.controls;
+  const audio = available && media?.canAdjustVolume;
   const playable = available && (media?.canToggle ?? controls);
   const start = remotePlayer.lesson.start;
   const messages = { loading: '正在打开课节…', 'replay-loading': '正在打开直播回放…',
@@ -929,14 +955,14 @@ function updateRemoteControls() {
   quality.hidden = !qualityOptions.length;
   syncPlayerSelect(quality, qualityOptions, media?.selectedQuality, '清晰度');
   const volume = document.querySelector('#screen-volume');
-  volume.disabled = !controls;
+  volume.disabled = !audio;
   if (!remotePlayer.dragging && document.activeElement !== volume) volume.value = media?.volume ?? settings.volume;
   paintPlayerRange(seek);
   paintPlayerRange(volume);
   updateTool('toggle', media?.paused === false ? '暂停' : '播放', media?.paused === false, !playable);
   updateTool('back', '后退 10 秒', false, !media?.canSeek);
   updateTool('forward', '前进 10 秒', false, !media?.canSeek);
-  updateTool('mute', media?.muted ? '取消静音' : '静音', media?.muted, !controls);
+  updateTool('mute', media?.muted ? '取消静音' : '静音', media?.muted, !audio);
 }
 
 function updateDirectoryButton(button, hidden) {

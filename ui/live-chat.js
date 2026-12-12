@@ -214,26 +214,35 @@ function bindLiveChatComposer(pane, send, earlier) {
 }
 
 function bindFullscreenChatLayout(pane, controls, save) {
-  const resizeHandle = pane.querySelector('.fullscreen-chat-resize');
+  const widthHandle = pane.querySelector('[data-chat-resize="width"]');
+  const heightHandle = pane.querySelector('[data-chat-resize="height"]');
+  const corner = pane.querySelector('[data-chat-resize="both"]');
   const moveHandle = pane.querySelector('.fullscreen-chat-move');
   const margin = 14;
   let position = { x: Number(pane.dataset.positionX ?? 1), y: Number(pane.dataset.positionY ?? 0) };
   let drag;
-  const maxWidth = () => Math.min(640, Math.floor(innerWidth * .7));
-  const minWidth = () => Math.min(220, maxWidth());
+  const maxWidth = () => Math.min(8192, Math.max(1, innerWidth - margin * 2));
+  const maxHeight = () => Math.min(8192, Math.max(1, innerHeight - controls.offsetHeight - margin * 2));
   const bounds = () => ({
     x: Math.max(0, innerWidth - pane.offsetWidth - margin * 2),
     y: Math.max(0, innerHeight - controls.offsetHeight - pane.offsetHeight - margin * 2)
   });
   const widthProperty = '--fullscreen-chat-width';
+  const heightProperty = '--fullscreen-chat-height';
+  const clampSize = (size, min, max) => Math.max(Math.min(min, max), Math.min(max, Math.round(size)));
 
   function update() {
-    if (pane.hidden || !pane.offsetWidth) return;
+    if (pane.hidden) return;
+    pane.style.setProperty('--fullscreen-chat-max-height', `${maxHeight()}px`);
     const space = bounds();
     pane.style.inset = `${margin + space.y * position.y}px auto auto ${margin + space.x * position.x}px`;
-    resizeHandle.setAttribute('aria-valuemin', minWidth());
-    resizeHandle.setAttribute('aria-valuemax', maxWidth());
-    resizeHandle.setAttribute('aria-valuenow', pane.offsetWidth);
+    for (const [handle, min, max, size] of [
+      [widthHandle, 220, maxWidth(), pane.offsetWidth], [heightHandle, 160, maxHeight(), pane.offsetHeight]
+    ]) {
+      handle.setAttribute('aria-valuemin', Math.min(min, max, size));
+      handle.setAttribute('aria-valuemax', max);
+      handle.setAttribute('aria-valuenow', size);
+    }
   }
 
   function move(left, top) {
@@ -243,29 +252,43 @@ function bindFullscreenChatLayout(pane, controls, save) {
     update();
   }
 
-  function resize(width, box) {
-    const min = minWidth(), max = maxWidth();
-    const value = Math.max(min, Math.min(max, Math.round(width)));
-    pane.style.setProperty(widthProperty, `${value}px`);
-    move(box.right - value, box.top);
+  function resize(box, widthDelta, heightDelta) {
+    let left = box.left;
+    if (widthDelta) {
+      const width = clampSize(box.width + widthDelta, 220, maxWidth());
+      pane.style.setProperty(widthProperty, `${width}px`);
+      left = box.right - width;
+    }
+    if (heightDelta) {
+      const height = clampSize(box.height + heightDelta, 160, maxHeight());
+      pane.style.setProperty(heightProperty, `${height}px`);
+    }
+    move(left, box.top);
   }
 
-  for (const handle of [moveHandle, resizeHandle]) {
-    const resizing = handle === resizeHandle;
+  for (const handle of [moveHandle, widthHandle, heightHandle, corner]) {
+    const resizing = handle !== moveHandle;
+    const adjustWidth = handle === widthHandle || handle === corner;
+    const adjustHeight = handle === heightHandle || handle === corner;
     const shift = event => {
       const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-      if (resizing) resize(drag.box.width - dx, drag.box);
+      if (resizing) {
+        if (adjustWidth && !dx) pane.style.setProperty(widthProperty, drag.width);
+        if (adjustHeight && !dy) pane.style.setProperty(heightProperty, drag.height);
+        resize(drag.box, adjustWidth ? -dx : 0, adjustHeight ? dy : 0);
+      }
       else move(drag.box.left + dx, drag.box.top + dy);
     };
     const cancel = () => {
       position = drag.position;
       pane.style.setProperty(widthProperty, drag.width);
+      pane.style.setProperty(heightProperty, drag.height);
       update();
     };
     handle.addEventListener('pointerdown', event => {
       if (drag || !event.isPrimary || event.button !== 0) return;
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY, box: pane.getBoundingClientRect(),
-        position, width: pane.style.getPropertyValue(widthProperty) };
+        position, width: pane.style.getPropertyValue(widthProperty), height: pane.style.getPropertyValue(heightProperty) };
       handle.setPointerCapture(event.pointerId);
       handle.dataset.dragging = '';
       event.preventDefault();
@@ -276,9 +299,11 @@ function bindFullscreenChatLayout(pane, controls, save) {
     handle.addEventListener('pointerup', event => {
       if (drag?.id !== event.pointerId) return;
       shift(event);
-      const width = pane.offsetWidth;
-      if (resizing ? width !== Math.round(drag.box.width) : position.x !== drag.position.x || position.y !== drag.position.y)
-        save({ ...position, ...(resizing ? { width } : {}) });
+      const size = {};
+      if (adjustWidth && event.clientX !== drag.x && pane.offsetWidth !== Math.round(drag.box.width)) size.width = pane.offsetWidth;
+      if (adjustHeight && event.clientY !== drag.y && pane.offsetHeight !== Math.round(drag.box.height)) size.height = pane.offsetHeight;
+      if (resizing ? Object.keys(size).length : position.x !== drag.position.x || position.y !== drag.position.y)
+        save({ ...position, ...size });
       else cancel();
       drag = null;
       delete handle.dataset.dragging;
@@ -289,16 +314,16 @@ function bindFullscreenChatLayout(pane, controls, save) {
       drag = null;
       delete handle.dataset.dragging;
     });
+    if (resizing) handle.addEventListener('keydown', event => {
+      const width = adjustWidth ? (event.key === 'ArrowLeft' ? 20 : event.key === 'ArrowRight' ? -20 : 0) : 0;
+      const height = adjustHeight ? (event.key === 'ArrowDown' ? 20 : event.key === 'ArrowUp' ? -20 : 0) : 0;
+      if (!width && !height) return;
+      event.preventDefault();
+      resize(pane.getBoundingClientRect(), width, height);
+      save({ ...position, ...(width ? { width: pane.offsetWidth } : {}), ...(height ? { height: pane.offsetHeight } : {}) });
+    });
   }
 
-  resizeHandle.addEventListener('keydown', event => {
-    const direction = event.key === 'ArrowLeft' ? 1 : event.key === 'ArrowRight' ? -1 : 0;
-    if (!direction) return;
-    event.preventDefault();
-    const box = pane.getBoundingClientRect();
-    resize(box.width + direction * 20, box);
-    save({ ...position, width: pane.offsetWidth });
-  });
   moveHandle.addEventListener('keydown', event => {
     const shifts = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] };
     const shift = shifts[event.key];
@@ -309,7 +334,9 @@ function bindFullscreenChatLayout(pane, controls, save) {
     save(position);
   });
   window.addEventListener('resize', update);
-  new ResizeObserver(update).observe(pane);
+  const observer = new ResizeObserver(update);
+  observer.observe(pane);
+  observer.observe(controls);
   return update;
 }
 

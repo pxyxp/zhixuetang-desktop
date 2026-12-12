@@ -8,7 +8,10 @@
     return null;
   }
   if (request.command?.startsWith('chat-')) return request.live ? writeOfficialChat(request.command, request.chatText) : null;
-  document.zhikeFullscreenActive = request.fullscreen;
+  if (document.zhikeFullscreenActive !== request.fullscreen) {
+    document.zhikeWindowedCursor?.reset();
+    document.zhikeFullscreenActive = request.fullscreen;
+  }
   const chat = request.live ? readLiveChat() : null;
   const chatUpdate = chat?.revision === request.chatRevision ? undefined : chat;
   const now = performance.now();
@@ -65,7 +68,7 @@
       sheet.replaceSync(
         'html,body{margin:0!important;padding:0!important;overflow:hidden!important;background:#1e1e1e!important;}' +
         '[data-zhike-ancestor]{position:static!important;overflow:visible!important;transform:none!important;filter:none!important;perspective:none!important;contain:none!important;clip-path:none!important;}' +
-        '[data-zhike-ancestor]>:not([data-zhike-ancestor]):not([data-zhike-surface]):not([data-zhike-fullscreen]):not([data-zhike-note-marker]){visibility:hidden!important;}' +
+        '[data-zhike-ancestor]>:not([data-zhike-ancestor]):not([data-zhike-surface]):not([data-zhike-fullscreen]):not([data-zhike-note-marker]):not([data-zhike-volume]){visibility:hidden!important;}' +
         '[data-zhike-surface]{position:fixed!important;inset:0!important;margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;overflow:hidden!important;z-index:2147483646!important;background:#1e1e1e!important;border:0!important;transform:none!important;}' +
         'video[data-zhike-media]{width:100%!important;height:100%!important;object-fit:contain!important;background:#1e1e1e!important;}' +
         'html[data-zhike-cursor-hidden],html[data-zhike-cursor-hidden] *{cursor:none!important;}' +
@@ -84,16 +87,21 @@
   const hasOfficialControls = !!surface.querySelector('[class*="Controls-root-"]');
   const useClientControls = !gated && (!request.live || !hasOfficialControls);
   const canToggle = !gated && !video.error && hasSource;
+  const canAdjustVolume = canToggle && (useClientControls || request.live);
   if (canToggle && useClientControls && !request.live && video.getAttribute('preload') === 'true') {
     video.preload = 'auto';
   }
   document.documentElement.toggleAttribute('data-zhike-controls', useClientControls);
   document.documentElement.toggleAttribute('data-zhike-toggle', canToggle);
+  document.documentElement.toggleAttribute('data-zhike-audio', canAdjustVolume);
   document.documentElement.toggleAttribute('data-zhike-live', request.live);
   if (!document.documentElement.hasAttribute('data-zhike-player-input') && window.chrome?.webview) {
     document.documentElement.dataset.zhikePlayerInput = '';
+    document.zhikeWindowedCursor = bindWindowedCursor(document.documentElement, () => !document.zhikeFullscreenActive);
     const signal = (action, value) => window.chrome.webview.postMessage({ type: 'zhike-player-input', token: request.token, action, value });
-    const isInteractive = node => node instanceof Element && node.closest('a, button, input, select, textarea, label, summary, [role="button"], [role="slider"], [contenteditable="true"]');
+    const isInteractive = node => node instanceof Element && node.closest('a, button, input, select, textarea, label, summary, [role="button"], [role="slider"], [data-chat-resize], [contenteditable="true"]');
+    const overClientOverlay = event => event.target instanceof Element &&
+      event.target.closest('[data-zhike-fullscreen], [data-zhike-note-marker]');
     const overVideo = event => !isInteractive(event.composedPath()[0]) &&
       event.target instanceof Element && Boolean(event.target.closest('[data-zhike-surface]'));
     const canToggleVideo = event => overVideo(event) && document.documentElement.hasAttribute('data-zhike-toggle');
@@ -107,10 +115,20 @@
     window.addEventListener('dragstart', event => {
       if (canDragVideo(event)) event.preventDefault();
     }, true);
-    bindVideoWheel(document, overVideo, steps => signal('volume-wheel', steps));
-    document.addEventListener('keydown', event => {
-      if (!event.isTrusted || event.repeat || event.altKey || event.ctrlKey || event.metaKey || document.fullscreenElement) return;
+    const audioEnabled = () => document.documentElement.hasAttribute('data-zhike-audio');
+    bindVideoWheel(window, event => audioEnabled() && !overClientOverlay(event) && canDragVideo(event), steps => signal('volume-step', steps));
+    window.addEventListener('keydown', event => {
+      if (!event.isTrusted || event.altKey || event.ctrlKey || event.metaKey || document.fullscreenElement) return;
       const node = event.composedPath()[0];
+      const volumeStep = volumeKeyStep(event.key);
+      if (volumeStep && audioEnabled() && !overClientOverlay(event) && !isInteractive(node) &&
+          !(node instanceof Element && node.closest('[role="separator"], [data-zhike-fullscreen], [class*="Controls-root-"]'))) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        signal('volume-step', volumeStep);
+        return;
+      }
+      if (event.repeat) return;
       if (event.key === 'Escape') {
         if (CSS.supports('selector(:open)') && node instanceof HTMLSelectElement && node.matches(':open')) return;
         event.preventDefault();
@@ -179,10 +197,13 @@
   }
   const nativeControls = !useClientControls && video.dataset.zhikeNativeControls === 'on';
   if (video.controls !== nativeControls) video.controls = nativeControls;
-  if (canToggle && (useClientControls || !video.hasAttribute('data-zhike-audio-initialized'))) {
+  const audioCommand = request.command === 'volume' || request.command === 'mute';
+  const effectivelyMuted = request.muted || request.volume === 0;
+  if (canToggle && (useClientControls || effectivelyMuted || !video.hasAttribute('data-zhike-audio-initialized') || (canAdjustVolume && audioCommand))) {
     if (video.volume !== request.volume) video.volume = request.volume;
-    if (video.muted !== request.muted) video.muted = request.muted;
+    if (video.muted !== effectivelyMuted) video.muted = effectivelyMuted;
     video.dataset.zhikeAudioInitialized = '';
+    if (canAdjustVolume && audioCommand) showPlayerVolume(document.body, video.muted ? 0 : video.volume);
   }
   if (canToggle && useClientControls && !request.live) {
     const rate = rates.length && !rates.includes(request.rate) ? (rates.includes(1) ? 1 : rates[0]) : request.rate;
@@ -318,7 +339,7 @@
   const network = video.error?.code === MediaError.MEDIA_ERR_NETWORK ||
     (!navigator.onLine && (Boolean(video.error) || buffering || !hasSource));
   const media = {
-    state: network ? 'network' : video.error ? 'error' : 'ready', controls: useClientControls, canSeek, canToggle,
+    state: network ? 'network' : video.error ? 'error' : 'ready', controls: useClientControls, canSeek, canToggle, canAdjustVolume,
     chat: chatUpdate,
     playRequested: document.zhikePlayRequested === true,
     duration, position: Number.isFinite(video.currentTime) ? video.currentTime : 0,

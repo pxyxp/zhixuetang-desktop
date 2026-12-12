@@ -50,8 +50,26 @@
       previewTransparency();
     }
 
-    const visibility = bindFullscreenControls(host, controls, () => !host.hidden, document.documentElement);
-    host.zhikeReset = visibility.reset;
+    const directory = root.querySelector('.fullscreen-directory');
+    const drawer = bindFullscreenDirectory(directory, () => !host.hidden);
+    const visibility = bindFullscreenControls(host, controls, () => !host.hidden, document.documentElement, directory);
+    host.zhikeReset = () => { drawer.reset(); visibility.reset(); };
+    directory.addEventListener('click', event => {
+      const row = event.target.closest('.screen-chapter');
+      if (!row || row.disabled) return;
+      directory.querySelector('[data-selected]')?.removeAttribute('data-selected');
+      row.dataset.selected = '';
+    });
+    const openChapter = event => {
+      const row = event.target.closest('.screen-chapter');
+      if (!row || row.disabled) return;
+      event.preventDefault();
+      signal('fullscreen-chapter', Number(row.dataset.chapterIndex));
+    };
+    directory.addEventListener('dblclick', openChapter);
+    directory.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.repeat) openChapter(event);
+    });
     root.addEventListener('click', event => {
       const button = event.target.closest('[data-screen-command]');
       if (button && !button.disabled) signal(button.dataset.screenCommand);
@@ -99,7 +117,7 @@
     paintPlayerRange(range);
   };
   setRange(seek, media.position, media.duration || 1, !media.canSeek);
-  setRange(volume, media.volume, 1, !media.controls);
+  setRange(volume, media.volume, 1, !media.canAdjustVolume);
   speed.disabled = !media.controls || request.live || !media.rates.length;
   syncPlayerSelect(speed, request.live ? [] : speedChoices(media.rates), media.rate, '倍速');
   quality.hidden = !media.qualityOptions.length;
@@ -112,7 +130,7 @@
     button.disabled = disabled;
   };
   setButton('toggle', media.paused ? '播放' : '暂停', !media.paused, !media.canToggle);
-  setButton('mute', media.muted ? '取消静音' : '静音', media.muted, !media.controls);
+  setButton('mute', media.muted ? '取消静音' : '静音', media.muted, !media.canAdjustVolume);
   setButton('back', '后退 10 秒', false, !media.canSeek);
   setButton('forward', '前进 10 秒', false, !media.canSeek);
 

@@ -25,6 +25,7 @@ namespace Zhike
         private string mediaScript;
         private string overlayCss;
         private string fullscreenMarkup;
+        private const int FullscreenMarkupLimit = 512000;
         private bool fullscreenChat;
         private int chatRevision;
         private string pendingChatId;
@@ -46,6 +47,7 @@ namespace Zhike
         private bool fullscreen;
         private bool overlayMounted;
         private bool clientControls;
+        private bool clientVolume;
         private double volume;
         private double rate;
         private bool muted;
@@ -99,7 +101,7 @@ namespace Zhike
             Token = token;
             this.fullscreen = fullscreen;
             this.fullscreenChat = fullscreenChat;
-            fullscreenMarkup = fullscreen && markup != null && markup.Length <= 12000 ? markup : null;
+            fullscreenMarkup = fullscreen && markup != null && markup.Length <= FullscreenMarkupLimit ? markup : null;
             settingsMenu = Rectangle.Empty;
             ApplySettingsCutout();
             SendToBack();
@@ -108,6 +110,7 @@ namespace Zhike
             {
                 try
                 {
+                    web.IsMuted = muted || volume == 0;
                     web.Stop();
                     web.Navigate(this.page.AbsoluteUri);
                 }
@@ -145,6 +148,7 @@ namespace Zhike
                 await webView.EnsureCoreWebView2Async(environment);
                 if (IsDisposed) return;
                 web = webView.CoreWebView2;
+                web.IsMuted = muted || volume == 0;
                 Desktop.RestrictSettings(web, true);
                 web.Settings.AreDefaultContextMenusEnabled = false;
                 web.WebMessageReceived += OnPlayerInput;
@@ -218,11 +222,17 @@ namespace Zhike
                 {
                     if (!fullscreen) owner.BeginPlaybackDrag();
                 }
-                else if (action == "volume-wheel")
+                else if (action == "volume-step")
                 {
                     double steps;
-                    if (clientControls && Desktop.ReadNumber(message, "value", out steps) && Math.Abs(steps) <= 4)
+                    if (clientVolume && Desktop.ReadNumber(message, "value", out steps) && Math.Abs(steps) <= 4 && steps % 1 == 0)
                         owner.Send(new { type = "player-input", token = Token, action, value = steps });
+                }
+                else if (action == "fullscreen-chapter" && fullscreen)
+                {
+                    double index;
+                    if (Desktop.ReadNumber(message, "value", out index) && index >= 0 && index <= int.MaxValue && index % 1 == 0)
+                        owner.Send(new { type = "player-input", token = Token, action, value = index });
                 }
                 else if (action == "fullscreen-chat-transparency")
                 {
@@ -233,13 +243,15 @@ namespace Zhike
                 }
                 else if (action == "fullscreen-chat-layout")
                 {
-                    double x, y, width;
+                    double x, y, width, height;
                     if (!fullscreen || !fullscreenChat || !live || replayOpened ||
                         !Desktop.ReadNumber(message, "x", out x) || x < 0 || x > 1 ||
                         !Desktop.ReadNumber(message, "y", out y) || y < 0 || y > 1) return;
-                    int? savedWidth = Desktop.ReadNumber(message, "width", out width) && width >= 220 && width <= 640
+                    int? savedWidth = Desktop.ReadNumber(message, "width", out width) && width >= 220 && width <= 8192
                         ? (int?)width : null;
-                    owner.Send(new { type = "player-input", token = Token, action, x, y, width = savedWidth });
+                    int? savedHeight = Desktop.ReadNumber(message, "height", out height) && height >= 160 && height <= 8192
+                        ? (int?)height : null;
+                    owner.Send(new { type = "player-input", token = Token, action, x, y, width = savedWidth, height = savedHeight });
                 }
                 else if (action == "restore-window") owner.RestoreMaximizedWindow();
                 else if (action == "note-key" || action == "note-question")
@@ -285,7 +297,7 @@ namespace Zhike
             activeNavigation = e.NavigationId;
             awaitingNavigation = true;
             available = false;
-            clientControls = false;
+            clientControls = clientVolume = false;
             resumed = false;
             resumeDeadline = DateTime.MinValue;
             requestedPlay = false;
@@ -642,7 +654,7 @@ namespace Zhike
         internal async Task SetFullscreen(bool enabled, string markup)
         {
             fullscreen = enabled;
-            if (enabled && markup != null && markup.Length <= 12000) fullscreenMarkup = markup;
+            if (enabled && markup != null && markup.Length <= FullscreenMarkupLimit) fullscreenMarkup = markup;
             owner.SetPlayerFullScreen(enabled);
             Place();
             if (!available) return;
@@ -699,7 +711,7 @@ namespace Zhike
             }
             else if (command == "speed" || command == "volume" || command == "mute")
             {
-                if (!clientControls) return;
+                if (command == "speed" ? !clientControls : !clientVolume) return;
                 if (command == "speed")
                 {
                     if ((live && !replayOpened) || value < 0.5 || value > 2) return;
@@ -712,6 +724,7 @@ namespace Zhike
                     muted = false;
                 }
                 else muted = !muted;
+                if (command != "speed") web.IsMuted = muted || volume == 0;
                 mediaVersion++;
             }
             int navigation = navigationVersion;
@@ -806,6 +819,7 @@ namespace Zhike
             {
                 object controls;
                 clientControls = result.TryGetValue("controls", out controls) && Equals(controls, true);
+                clientVolume = Flag(result, "canAdjustVolume");
                 lastState = state;
                 if (!available)
                 {
@@ -820,7 +834,7 @@ namespace Zhike
                 if (available)
                 {
                     available = false;
-                    clientControls = false;
+                    clientControls = clientVolume = false;
                     SendToBack();
                 }
                 Publish(state);
@@ -830,7 +844,7 @@ namespace Zhike
                 waitingReported = true;
                 waitingReplayPopup = false;
                 available = false;
-                clientControls = false;
+                clientControls = clientVolume = false;
                 SendToBack();
                 if (state == "network") poll.Stop();
                 Publish(state == "error" || state == "network" ? state : followReplay && !live && !replayOpened ? "replay-unavailable" : "unavailable");

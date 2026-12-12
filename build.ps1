@@ -33,5 +33,10 @@ Copy-Item -LiteralPath (Join-Path $sdk 'LICENSE.txt'), (Join-Path $sdk 'NOTICE.t
 $uiSource = Join-Path $PSScriptRoot 'ui'
 $uiTarget = (New-Item -ItemType Directory -Path (Join-Path $destination 'ui') -Force).FullName
 Get-ChildItem -LiteralPath $uiSource | Copy-Item -Destination $uiTarget -Recurse -Force
+$fileVersion = (Get-Item -LiteralPath $app).VersionInfo
+$version = '{0}.{1}.{2}' -f $fileVersion.FileMajorPart, $fileVersion.FileMinorPart, $fileVersion.FileBuildPart
+$indexPath = Join-Path $uiTarget 'index.html'
+$index = [System.IO.File]::ReadAllText($indexPath).Replace('<!--app-version-->', " v$version")
+[System.IO.File]::WriteAllText($indexPath, $index, [System.Text.UTF8Encoding]::new($false))
 $releaseDocs = @('使用说明.txt', 'LICENSE', 'THIRD-PARTY-NOTICES.md') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 Copy-Item -LiteralPath $releaseDocs -Destination $destination -Force

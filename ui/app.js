@@ -942,6 +942,7 @@ function playerPage(course, lesson) {
         ${chapterSearch()}
         <div class="screen-chapters">${playerChapters(course, course.lessons.filter(item => status(item).enabled), lesson)}</div>
       </aside>
+      ${fullscreenDirectoryMarkup(course, lesson, course.lessons.filter(item => status(item).enabled))}
     </div>
   </div>`;
 }
@@ -1248,6 +1249,7 @@ function rememberReplay(course, lesson) {
 function setupPlayer(lesson) {
   bindChapterSearch(document.querySelector('#player-list'));
   const video = document.querySelector('#demo-player');
+  const videoRegion = video.parentElement;
   const view = video.closest('.demo-view');
   const controls = view.querySelector('.screen-controls');
   const seek = controls.querySelector('#screen-seek');
@@ -1255,7 +1257,7 @@ function setupPlayer(lesson) {
   const speed = controls.querySelector('#screen-speed');
   const settings = playbackSettings();
   video.volume = settings.volume;
-  video.muted = settings.muted;
+  video.muted = settings.muted || settings.volume === 0;
   video.defaultPlaybackRate = video.playbackRate = defaultPlaybackRates.includes(settings.rate) ? settings.rate : 1;
   const saved = data.progress[lesson.id];
   bindPlaybackSettings(controls);
@@ -1277,11 +1279,13 @@ function setupPlayer(lesson) {
     video.currentTime = Number(seek.value);
     savePosition(true);
   });
-  volume.addEventListener('input', () => {
-    video.volume = Number(volume.value);
-    video.muted = false;
-  });
-  video.addEventListener('volumechange', () => savePlaybackSettings({ volume: video.volume, muted: video.muted }));
+  const setVideoVolume = value => {
+    video.volume = value;
+    video.muted = value === 0;
+    savePlaybackSettings({ volume: video.volume, muted: false });
+    showPlayerVolume(videoRegion, video.volume);
+  };
+  volume.addEventListener('input', () => setVideoVolume(Number(volume.value)));
   function savePosition(force = false) {
     if (isLive || !Number.isFinite(video.duration)) return;
     if (!force && Date.now() - lastWrite < 2000) return;
@@ -1326,7 +1330,12 @@ function setupPlayer(lesson) {
     updateTool('mute', video.muted ? '取消静音' : '静音', video.muted, !ready, controls);
   }
   const commands = { toggle: toggleVideo, back: () => skipVideo(-10), forward: () => skipVideo(10),
-    mute: () => { video.muted = !video.muted; }, fullscreen: fullscreenVideo };
+    mute: () => {
+      const muted = !playbackSettings().muted;
+      video.muted = muted || video.volume === 0;
+      savePlaybackSettings({ muted });
+      showPlayerVolume(videoRegion, video.muted ? 0 : video.volume);
+    }, fullscreen: fullscreenVideo };
   controls.addEventListener('click', event => {
     const command = event.target.closest('[data-screen-command]');
     if (command && !command.disabled) commands[command.dataset.screenCommand]?.();
@@ -1334,20 +1343,24 @@ function setupPlayer(lesson) {
   for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'play', 'pause', 'seeked', 'volumechange'])
     video.addEventListener(event, renderPlayerState);
   renderPlayerState();
-  const fullscreenControls = bindFullscreenControls(view, controls, () => document.fullscreenElement === view);
+  const isFullscreen = () => document.fullscreenElement === view;
+  const windowedCursor = bindWindowedCursor(videoRegion, () => !isFullscreen());
+  const directory = view.querySelector('.fullscreen-directory');
+  const drawer = bindFullscreenDirectory(directory, isFullscreen);
+  const fullscreenControls = bindFullscreenControls(view, controls, isFullscreen, view, directory);
   const fullscreenChanged = () => {
     const fullscreen = document.fullscreenElement === view;
     updateTool('fullscreen', fullscreen ? '退出全屏' : '全屏', fullscreen, false, controls);
+    drawer.reset();
+    windowedCursor.reset();
     fullscreenControls.reset();
   };
   view.addEventListener('fullscreenchange', fullscreenChanged);
   const overVideo = event => event.target === video;
   const removeHeaderGestures = bindPlayerHeader();
   const removeVideoGestures = bindPointerGestures(video, overVideo, toggleVideo, requestPlayerDrag);
-  const removeWheel = bindVideoWheel(video, overVideo, steps => {
-    video.volume = wheelVolume(video.volume, steps);
-    video.muted = false;
-  });
+  const adjustVolume = steps => setVideoVolume(steppedVolume(video.volume, steps));
+  const removeWheel = bindVideoWheel(video, overVideo, adjustVolume);
   let keyboardNavigation = false;
   const usePointer = () => { keyboardNavigation = false; };
   const keydown = event => {
@@ -1355,6 +1368,12 @@ function setupPlayer(lesson) {
     if (event.key === 'Tab') { keyboardNavigation = true; return; }
     if (!isPlaybackSettingShortcut(event) && (event.target.closest('input, select, textarea, [contenteditable="true"]') ||
         (keyboardNavigation && event.target.closest('button')))) return;
+    const volumeStep = volumeKeyStep(event.key);
+    if (volumeStep) {
+      event.preventDefault();
+      adjustVolume(volumeStep);
+      return;
+    }
     if (![' ', 'ArrowLeft', 'ArrowRight', 'Enter', 'f', 'F'].includes(event.key)) return;
     event.preventDefault();
     if (event.key === ' ') {
@@ -1371,6 +1390,8 @@ function setupPlayer(lesson) {
     removeVideoGestures();
     removeHeaderGestures();
     removeWheel();
+    drawer.dispose();
+    windowedCursor.dispose();
     fullscreenControls.dispose();
     saveNow();
     for (const event of ['pause', 'seeked', 'ended']) video.removeEventListener(event, saveNow);
@@ -1665,6 +1686,12 @@ document.addEventListener('keydown', event => {
   if (!isPlaybackSettingShortcut(event) && (event.target.closest('input, select, textarea, [contenteditable="true"]') ||
       (remotePlayer.keyboardNavigation && event.target.closest('button')))) return;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const volumeStep = volumeKeyStep(key);
+  if (volumeStep && remotePlayer.media?.canAdjustVolume) {
+    event.preventDefault();
+    adjustRemoteVolume(volumeStep);
+    return;
+  }
   const command = { ' ': 'toggle', ArrowLeft: 'back', ArrowRight: 'forward', Enter: 'fullscreen', f: 'fullscreen' }[key];
   if (!command) return;
   event.preventDefault();
